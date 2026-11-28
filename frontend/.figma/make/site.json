@@ -1,0 +1,10 @@
+{
+  "description": "Enables airline passengers to request assistance and communicate with crew offline through a user-friendly, responsive interface inspired by Japanese hospitality.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

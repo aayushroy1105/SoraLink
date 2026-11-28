@@ -1,0 +1,22 @@
+"""Run the local Flask and Socket.IO server."""
+
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+from soralink import create_app
+
+
+if __name__ == "__main__":
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env", interpolate=False)
+
+    from soralink.realtime import socketio
+
+    app = create_app()
+    socketio.run(
+        app,
+        host=app.config["HOST"],
+        port=app.config["PORT"],
+        debug=app.config["DEBUG"],
+        allow_unsafe_werkzeug=app.config["ENV"] == "development",
+    )

@@ -16,6 +16,7 @@ INTENTS_PATH = CATALOG_DIR / "intents.json"
 CREW_RESPONSES_PATH = CATALOG_DIR / "crew_responses.json"
 
 VALID_STATUSES = {"PENDING", "ACKNOWLEDGED", "COMPLETED"}
+MAX_NOTE_LENGTH = 120
 
 
 class RequestServiceError(Exception):
@@ -24,6 +25,10 @@ class RequestServiceError(Exception):
 
 class InvalidIntentError(RequestServiceError):
     """The supplied intent ID is not in the canonical catalog."""
+
+
+class InvalidNotesError(RequestServiceError):
+    """The supplied note cannot be stored as request text."""
 
 
 class RequestNotFoundError(RequestServiceError):
@@ -183,6 +188,8 @@ def create_request(
     passenger_session: dict[str, Any],
     intent_id: str,
     client_request_id: str | None = None,
+    *,
+    notes: str | None = None,
 ) -> dict[str, Any]:
     """Create a visual/typed passenger request with deduplication and idempotency.
 
@@ -192,6 +199,15 @@ def create_request(
     """
     session_id, seat_label = _require_passenger(passenger_session)
     intent = validate_intent(intent_id)
+    if notes is not None:
+        if not isinstance(notes, str):
+            raise InvalidNotesError("notes must be a string or null")
+        notes = notes.strip() or None
+        if notes is not None:
+            if len(notes) > MAX_NOTE_LENGTH:
+                raise InvalidNotesError(f"notes must be at most {MAX_NOTE_LENGTH} characters")
+            if "\x00" in notes or any("\ud800" <= char <= "\udfff" for char in notes):
+                raise InvalidNotesError("notes must contain valid text")
     priority = intent["priority"]  # 'urgent' or 'routine' for DB CHECK constraint
     timestamp = now_ms()
     request_id = str(uuid.uuid4())
@@ -270,9 +286,9 @@ def create_request(
                     INSERT INTO requests (
                         id, session_id, seat_label, intent_id, priority,
                         status, created_at_ms, updated_at_ms,
-                        acknowledged_at_ms, completed_at_ms, acknowledged_by
+                        acknowledged_at_ms, completed_at_ms, acknowledged_by, notes
                     )
-                    VALUES (?, ?, ?, ?, ?, 'PENDING', ?, ?, NULL, NULL, NULL)
+                    VALUES (?, ?, ?, ?, ?, 'PENDING', ?, ?, NULL, NULL, NULL, ?)
                     """,
                     (
                         request_id,
@@ -282,6 +298,7 @@ def create_request(
                         priority,
                         timestamp,
                         timestamp,
+                        notes,
                     ),
                 )
 

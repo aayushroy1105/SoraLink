@@ -231,7 +231,8 @@ export const api = {
   async createRequest(
     intent_id: string,
     client_request_id?: string,
-    attributes: Record<string, string> = {}
+    attributes: Record<string, string> = {},
+    notes?: string | null,
   ) {
     return request<{
       request_id: string
@@ -241,6 +242,7 @@ export const api = {
       status: string
       priority: string
       created_at: number
+      notes: string | null
       request: any
     }>("/api/requests", {
       method: "POST",
@@ -249,6 +251,7 @@ export const api = {
         client_request_id: client_request_id || `req_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
         idempotency_key: client_request_id,
         attributes,
+        notes,
       }),
     })
   },

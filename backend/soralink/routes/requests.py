@@ -43,10 +43,12 @@ def register(app):
 
         try:
             created = requests_service.create_request(
-                session, intent_id, client_request_id=client_request_id
+                session, intent_id, client_request_id=client_request_id, notes=body.get("notes")
             )
         except requests_service.InvalidIntentError as exc:
             return failure(str(exc), 400, "INVALID_INTENT")
+        except requests_service.InvalidNotesError as exc:
+            return failure(str(exc), 400, "INVALID_NOTES")
         except requests_service.IdempotencyConflictError as exc:
             return failure(str(exc), 409, "IDEMPOTENCY_CONFLICT")
         except requests_service.DuplicateActiveRequestError as exc:
@@ -69,6 +71,7 @@ def register(app):
             "status": created["status"],
             "priority": created["priority"].upper(),
             "created_at": created["created_at_ms"],
+            "notes": created["notes"],
             "request": created,
         }
         return success(resp_data, status_code)

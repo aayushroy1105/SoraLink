@@ -267,9 +267,12 @@ Request:
 
 ```json
 {
-  "intent_id": "water_request"
+  "intent_id": "water_request",
+  "notes": "Please bring warm water."
 }
 ```
+
+The optional `notes` field accepts a string or null. The server trims surrounding whitespace and stores blank notes as null. Notes longer than 120 characters after trimming or invalid note values return HTTP 400 with `INVALID_NOTES`.
 
 Success:
 
@@ -282,7 +285,8 @@ Success:
     "intent_id": "water_request",
     "status": "PENDING",
     "priority": "ROUTINE",
-    "created_at": 1792700000000
+    "created_at": 1792700000000,
+    "notes": "Please bring warm water."
   }
 }
 ```

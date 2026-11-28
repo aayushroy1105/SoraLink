@@ -16,6 +16,7 @@ def request_created(created):
                 "priority": created["priority"].upper(),
                 "status": created["status"],
                 "created_at": created["created_at_ms"],
+                "notes": created["notes"],
             }
         },
         to="crew:dashboard",

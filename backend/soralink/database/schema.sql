@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS requests (
     acknowledged_at_ms  INTEGER,
     completed_at_ms     INTEGER,
     acknowledged_by     TEXT,
+    notes               TEXT,
     FOREIGN KEY (session_id) REFERENCES sessions(id),
     FOREIGN KEY (acknowledged_by) REFERENCES sessions(id),
     CHECK (updated_at_ms >= created_at_ms),

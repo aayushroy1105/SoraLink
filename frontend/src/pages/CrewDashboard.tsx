@@ -993,7 +993,7 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
                         )}
 
                         {req.notes && (
-                          <p className="text-xs text-[#5F6368] mt-1 italic">
+                          <p className="text-sm text-[#202124] mt-1 whitespace-pre-wrap wrap-anywhere">
                             “{req.notes}”
                           </p>
                         )}

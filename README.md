@@ -67,6 +67,6 @@ Pytest uses temporary databases. Set `SORALINK_DB_PATH` to a disposable SQLite b
 
 ## Optional local AI
 
-The base install supports passenger and crew workflows without model packages. When Whisper is unavailable, voice uploads return HTTP 503. The browser still supports Web Speech recognition where available, editable transcript input, and JavaScript intent classification. The typed request sends its selected intent and currently omits its free-text note from the API payload.
+The base install supports passenger and crew workflows without model packages. When Whisper is unavailable, voice uploads return HTTP 503. The browser still supports Web Speech recognition where available, editable transcript input, and JavaScript intent classification.
 
 Follow [model restoration](models/README.md) before enabling local inference.

@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 from flask.testing import FlaskClient
 
-from soralink.database import get_connection, now_ms
+from soralink.database import get_connection, init_db, now_ms
 from soralink.services import requests_service
 
 
@@ -76,6 +76,8 @@ def test_valid_passenger_request_creation(client: FlaskClient):
     assert data["intent_id"] == "water_request"
     assert data["status"] == "PENDING"
     assert data["priority"] == "ROUTINE"
+    assert data["notes"] is None
+    assert data["request"]["notes"] is None
     assert isinstance(data["created_at"], int)
 
     # Verify durability in SQLite
@@ -87,6 +89,7 @@ def test_valid_passenger_request_creation(client: FlaskClient):
         assert row["intent_id"] == "water_request"
         assert row["status"] == "PENDING"
         assert row["priority"] == "routine"
+        assert row["notes"] is None
 
         # Verify audit event in request_events
         ev = conn.execute(
@@ -94,6 +97,56 @@ def test_valid_passenger_request_creation(client: FlaskClient):
             (request_id,),
         ).fetchone()
         assert ev is not None
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize(
+    ("submitted", "stored"),
+    [
+        ("  Please bring water.\nThank you!  ", "Please bring water.\nThank you!"),
+        (None, None),
+        ("", None),
+        (" \t\n ", None),
+        (" " + "é" * requests_service.MAX_NOTE_LENGTH + " ", "é" * requests_service.MAX_NOTE_LENGTH),
+    ],
+)
+def test_optional_request_notes(client: FlaskClient, submitted, stored):
+    _login_passenger(client)
+    response = client.post("/api/requests", json={"intent_id": "water_request", "notes": submitted})
+    assert response.status_code == 201
+    data = response.json["data"]
+    assert data["notes"] == data["request"]["notes"] == stored
+
+    conn = get_connection()
+    try:
+        row = conn.execute("SELECT notes FROM requests WHERE id = ?", (data["id"],)).fetchone()
+        assert row["notes"] == stored
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("invalid", ["x" * (requests_service.MAX_NOTE_LENGTH + 1), 123, [], {}, "\x00", "\ud800"])
+def test_invalid_request_notes_leave_no_request(client: FlaskClient, invalid):
+    _login_passenger(client)
+    response = client.post("/api/requests", json={"intent_id": "water_request", "notes": invalid})
+    assert response.status_code == 400
+    assert response.json["error"]["code"] == "INVALID_NOTES"
+    assert client.get("/api/passenger/state").json["data"]["requests"] == []
+
+
+def test_notes_migration_preserves_existing_request(client: FlaskClient):
+    _login_passenger(client)
+    request_id = client.post("/api/requests", json={"intent_id": "water_request"}).json["data"]["id"]
+
+    conn = get_connection()
+    try:
+        conn.execute("ALTER TABLE requests DROP COLUMN notes")
+        init_db()
+        init_db()
+        row = conn.execute("SELECT id, intent_id, notes FROM requests").fetchone()
+        assert tuple(row) == (request_id, "water_request", None)
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     finally:
         conn.close()
 
@@ -569,7 +622,11 @@ def test_socketio_request_notifications(app: Any):
     pass_socket.get_received()
 
     # Passenger creates request via REST
-    res = pass_client.post("/api/requests", json={"intent_id": "water_request"})
+    note = "<b>Please bring water</b>"
+    res = pass_client.post(
+        "/api/requests",
+        json={"intent_id": "water_request", "client_request_id": "water-1", "notes": f" {note} "},
+    )
     assert res.status_code == 201
     created_id = res.json["data"]["request_id"]
 
@@ -578,12 +635,24 @@ def test_socketio_request_notifications(app: Any):
     created_ev = next((e for e in crew_events if e["name"] == "request_created"), None)
     assert created_ev is not None
     assert created_ev["args"][0]["request"]["request_id"] == created_id
+    assert created_ev["args"][0]["request"]["notes"] == note
+
+    queue = crew_client.get("/api/crew/requests").json["data"]["requests"]
+    assert next(item for item in queue if item["id"] == created_id)["notes"] == note
 
     # Verify passenger received 'request_updated'
     pass_events = pass_socket.get_received()
     pass_updated_ev = next((e for e in pass_events if e["name"] == "request_updated"), None)
     assert pass_updated_ev is not None
     assert pass_updated_ev["args"][0]["request_id"] == created_id
+
+    # A replay returns the original note without modifying the committed request.
+    replay = pass_client.post(
+        "/api/requests",
+        json={"intent_id": "water_request", "client_request_id": "water-1", "notes": "Replacement"},
+    )
+    assert replay.status_code == 200
+    assert replay.json["data"]["notes"] == note
 
     # A failed request (e.g. invalid intent) must NOT emit Socket.IO events
     pass_client.post("/api/requests", json={"intent_id": "non_existent"})

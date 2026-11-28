@@ -85,7 +85,8 @@ Payload:
     "intent_id": "water_request",
     "priority": "ROUTINE",
     "status": "PENDING",
-    "created_at": 1792700000000
+    "created_at": 1792700000000,
+    "notes": "Please bring warm water."
   }
 }
 ```

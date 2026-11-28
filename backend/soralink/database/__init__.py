@@ -75,6 +75,13 @@ def init_db() -> None:
         columns = {row["name"] for row in cursor.fetchall()}
         if "request_id" not in columns:
             connection.execute("ALTER TABLE voice_previews ADD COLUMN request_id TEXT")
+
+        # Lock before checking so simultaneous startups cannot add notes twice.
+        connection.execute("BEGIN IMMEDIATE")
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(requests)")}
+        if "notes" not in columns:
+            connection.execute("ALTER TABLE requests ADD COLUMN notes TEXT")
+        connection.commit()
     finally:
         connection.close()
 

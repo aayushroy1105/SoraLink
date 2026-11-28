@@ -339,16 +339,22 @@ export default function App() {
     // Optimistic UI update
     setRequests((prev) => [newRequest, ...prev])
 
-    try {
-      const res = await api.createRequest(data.category, tempId, data.attributes)
+    const submit = async () => {
+      const res = await api.createRequest(data.category, tempId, data.attributes, data.notes)
       if (res.id && res.id !== tempId) {
         setRequests((prev) => {
           if (prev.some((r) => r.id === res.id)) {
-            return prev.filter((r) => r.id !== tempId)
+            return prev
+              .filter((r) => r.id !== tempId)
+              .map((r) => (r.id === res.id ? { ...r, notes: res.notes ?? "" } : r))
           }
-          return prev.map((r) => (r.id === tempId ? { ...r, id: res.id } : r))
+          return prev.map((r) => (r.id === tempId ? { ...r, id: res.id, notes: res.notes ?? "" } : r))
         })
       }
+    }
+
+    try {
+      await submit()
     } catch (err: any) {
       console.warn("Backend createRequest warning, attempting auto-auth retry:", err)
       if (err.status === 401 || err.code === "UNAUTHENTICATED") {
@@ -357,15 +363,7 @@ export default function App() {
           const demoCode = seat === "18A" ? "0000" : (seat === "12A" ? "DEMO-12A" : "DEMO-32D")
           const loginRes = await api.loginPassenger(seat, demoCode)
           socketService.reconnect(loginRes.token)
-          const retryRes = await api.createRequest(data.category, tempId, data.attributes)
-          if (retryRes.id && retryRes.id !== tempId) {
-            setRequests((prev) => {
-              if (prev.some((r) => r.id === retryRes.id)) {
-                return prev.filter((r) => r.id !== tempId)
-              }
-              return prev.map((r) => (r.id === tempId ? { ...r, id: retryRes.id } : r))
-            })
-          }
+          await submit()
         } catch (retryErr) {
           console.error("Retry failed:", retryErr)
         }

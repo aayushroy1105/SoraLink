@@ -9,7 +9,9 @@ from subprocess import Popen
 
 ROOT = Path(__file__).resolve().parents[2]
 FRONTEND = ROOT / "frontend"
-PYTHON = ROOT / "backend" / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+PYTHON_PATH = "Scripts/python.exe" if os.name == "nt" else "bin/python"
+AI_PYTHON = ROOT / "backend" / ".venv-ai" / PYTHON_PATH
+PYTHON = AI_PYTHON if AI_PYTHON.is_file() else ROOT / "backend" / ".venv" / PYTHON_PATH
 VITE = FRONTEND / "node_modules" / "vite" / "bin" / "vite.js"
 
 

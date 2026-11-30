@@ -38,19 +38,26 @@ def register(app):
         audio_bytes = audio_file.read()
 
         try:
-            result = pipeline.process_voice_preview(audio_bytes, content_type)
+            data = describe_preview(pipeline.process_voice_preview(audio_bytes, content_type))
         except VoiceProcessingError as exc:
             return failure(exc.message, exc.http_status, exc.code)
         except Exception:
             app.logger.exception("Voice preview processing failed unexpectedly")
             return failure("Audio processing failed", 500, "INTERNAL_ERROR")
 
-        transcript = result.get("transcript", "").strip()
-        if not transcript:
-            return failure(
+        preview = voice_previews.create_voice_preview(
+            session["id"], data["transcript"], data["intent_id"], data["confidence"],
+            data["alternatives"], ttl_seconds=app.config["VOICE_PREVIEW_TTL_SECONDS"],
+        )
+        return success({"preview_id": preview["id"], **data})
+
+    def describe_preview(result):
+        transcript = result.get("transcript", "")
+        if not transcript.strip():
+            raise VoiceProcessingError(
+                "SILENCE_OR_NO_SPEECH",
                 "No clear speech was recognized. Please try again or tap a request card.",
                 422,
-                "SILENCE_OR_NO_SPEECH",
             )
 
         outcome = result.get("outcome", "UNRELIABLE")
@@ -67,9 +74,9 @@ def register(app):
         alternatives = []
         for candidate in candidates:
             intent_id = candidate.get("intent_id")
-            if not intent_id:
+            if intent_id not in catalog or any(item["intent_id"] == intent_id for item in alternatives):
                 continue
-            item = catalog.get(intent_id, {})
+            item = catalog[intent_id]
             alternatives.append({
                 "intent_id": intent_id,
                 "label": item.get("label", intent_id),
@@ -77,11 +84,11 @@ def register(app):
                 "confidence": float(candidate.get("score", 0.0)),
             })
 
-        # Only an explicit SUGGESTED outcome may preselect an intent.
+        # A suggestion is displayed separately from the passenger's selection.
         intent_id = None
         confidence = alternatives[0]["confidence"] if alternatives else 0.0
-        if outcome == "SUGGESTED" and suggested:
-            proposed_id = suggested.get("intent_id")
+        if outcome == "SUGGESTED":
+            proposed_id = (suggested or {}).get("intent_id")
             if proposed_id in catalog:
                 intent_id = proposed_id
                 confidence = float(suggested.get("score", confidence))
@@ -89,28 +96,22 @@ def register(app):
                 outcome = "UNRELIABLE"
                 requires_choice = True
 
-        preview = voice_previews.create_voice_preview(
-            session_id=session["id"],
-            transcript=transcript,
-            intent_id=intent_id,
-            confidence=confidence,
-            alternatives=alternatives,
-        )
-
-        return success({
-            "preview_id": preview["id"],
+        alternatives = alternatives[:3] if outcome != "UNRELIABLE" else []
+        return {
             "transcript": transcript,
             "language": result.get("language"),
             "intent_id": intent_id,
             "confidence": confidence,
             "needs_confirmation": True,
-            "alternatives": alternatives[:3],
+            "alternatives": alternatives,
             "outcome": outcome,
             "attributes": attributes,
-            "candidates": candidates,
+            "candidates": [
+                {"intent_id": item["intent_id"], "score": item["confidence"]} for item in alternatives
+            ],
             "requires_choice": requires_choice,
             "allow_none_of_these": intent_id is None,
-        })
+        }
 
     @app.post("/api/voice_request/confirm")
     @authenticated("passenger")
@@ -130,7 +131,9 @@ def register(app):
             return failure("intent_id is required", 400, "BAD_REQUEST")
 
         try:
-            created, was_created = voice_previews.confirm_preview(session, preview_id, intent_id)
+            created, was_created = voice_previews.confirm_preview(
+                session, preview_id, intent_id, body.get("transcript"), body.get("selection_id")
+            )
         except voice_previews.PreviewError as exc:
             return failure(exc.message, exc.status, exc.code)
         except requests_service.InvalidIntentError as exc:
@@ -141,7 +144,10 @@ def register(app):
             return failure(str(exc), 403, "FORBIDDEN")
 
         if was_created:
-            request_created(created)
+            try:
+                request_created(created)
+            except Exception:
+                app.logger.exception("Voice confirmation committed but realtime delivery failed")
             status_code = 201
         else:
             status_code = 200
@@ -155,6 +161,7 @@ def register(app):
             "priority": created["priority"].upper(),
             "created_at": created["created_at_ms"],
             "request": created,
+            "confirmation_source": "voice",
         }
         return success(resp_data, status_code)
 
@@ -172,7 +179,7 @@ def register(app):
             return failure("preview_id is required", 400, "BAD_REQUEST")
 
         try:
-            voice_previews.reject_preview(session, preview_id)
+            voice_previews.close_preview(session, preview_id, "REJECTED")
         except voice_previews.PreviewError as exc:
             return failure(exc.message, exc.status, exc.code)
 
@@ -181,3 +188,57 @@ def register(app):
             "needs_visual_fallback": True,
             "intents": load_intent_catalog(),
         })
+
+    @app.post("/api/voice_request/select")
+    @authenticated("passenger")
+    def select_voice_request(session):
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not all(
+            isinstance(body.get(key), str) and body[key] for key in ("preview_id", "intent_id")
+        ):
+            return failure("Preview ID and intent ID are required.", 400, "BAD_REQUEST")
+        try:
+            selection = voice_previews.select_preview(
+                session, body["preview_id"], body["intent_id"], body.get("transcript"), body.get("action")
+            )
+        except voice_previews.PreviewError as exc:
+            return failure(exc.message, exc.status, exc.code)
+        except requests_service.InvalidIntentError as exc:
+            return failure(str(exc), 400, "INVALID_INTENT")
+        return success({"selection_id": selection})
+
+    @app.post("/api/voice_request/invalidate")
+    @authenticated("passenger")
+    def invalidate_voice_request(session):
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not isinstance(body.get("preview_id"), str) or not body["preview_id"]:
+            return failure("Preview ID is required.", 400, "BAD_REQUEST")
+        try:
+            voice_previews.close_preview(session, body["preview_id"], "INVALIDATED")
+        except voice_previews.PreviewError as exc:
+            return failure(exc.message, exc.status, exc.code)
+        return success({"invalidated": True})
+
+    @app.post("/api/voice_request/reclassify")
+    @authenticated("passenger")
+    def reclassify_voice_request(session):
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not isinstance(body.get("preview_id"), str) or not body["preview_id"]:
+            return failure("Preview ID is required.", 400, "BAD_REQUEST")
+        transcript = body.get("transcript")
+        if (
+            not isinstance(transcript, str) or not transcript.strip() or len(transcript) > 2000
+            or "\x00" in transcript or any("\ud800" <= char <= "\udfff" for char in transcript)
+        ):
+            return failure("Provide a valid transcript of 1 to 2000 characters.", 400, "BAD_REQUEST")
+        try:
+            data = voice_previews.reclassify_preview(
+                session["id"], body["preview_id"], transcript,
+                lambda: describe_preview(pipeline.process_edited_transcript(transcript)),
+                app.config["VOICE_PREVIEW_TTL_SECONDS"],
+            )
+        except voice_previews.PreviewError as exc:
+            return failure(exc.message, exc.status, exc.code)
+        except VoiceProcessingError as exc:
+            return failure(exc.message, exc.http_status, exc.code)
+        return success(data)

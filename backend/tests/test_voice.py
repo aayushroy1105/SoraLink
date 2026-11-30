@@ -19,7 +19,9 @@ from __future__ import annotations
 
 import io
 import math
+import sqlite3
 import wave
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -61,6 +63,13 @@ def _login_crew(client: FlaskClient) -> str:
     )
     assert res.status_code == 200, f"Crew login failed: {res.json}"
     return res.json["data"]["crew_id"]
+
+
+def _selected_confirmation(client: FlaskClient, preview: dict, intent_id: str) -> dict:
+    body = {"preview_id": preview["id"], "transcript": preview["transcript"], "intent_id": intent_id}
+    response = client.post("/api/voice_request/select", json={**body, "action": "choose"})
+    assert response.status_code == 200, response.json
+    return {**body, "selection_id": response.json["data"]["selection_id"]}
 
 
 # =============================================================================
@@ -277,9 +286,11 @@ def test_empty_transcript_handling(
 
 
 
+@pytest.mark.parametrize("outcome", ["UNRELIABLE", "REQUIRES_CHOICE"])
 def test_low_confidence_and_ambiguous_matches(
     client: FlaskClient,
     monkeypatch: pytest.MonkeyPatch,
+    outcome,
 ):
     """Ambiguous matches offer alternatives without pre-selecting an intent."""
     _login_passenger(client, seat_label="18A")
@@ -290,7 +301,7 @@ def test_low_confidence_and_ambiguous_matches(
         lambda *args, **kwargs: {
             "transcript": "I need something right now",
             "language": "en",
-            "outcome": "UNRELIABLE",
+            "outcome": outcome,
             "suggested_intent": None,
             "candidates": [
                 {"intent_id": "water_request", "score": 0.34},
@@ -320,7 +331,7 @@ def test_low_confidence_and_ambiguous_matches(
     assert data["intent_id"] is None
     assert data["needs_confirmation"] is True
     assert data["allow_none_of_these"] is True
-    assert len(data["alternatives"]) >= 1
+    assert len(data["alternatives"]) == (0 if outcome == "UNRELIABLE" else 2)
 
 
 def test_urgent_expression_classification(
@@ -397,8 +408,6 @@ def test_preview_expiry_enforcement(client: FlaskClient, monkeypatch: pytest.Mon
         alternatives=[],
         current_time_ms=base_time,
     )
-    preview_id = preview["id"]
-
     # 29 minutes later: confirmation succeeds
     monkeypatch.setattr(voice_previews, "now_ms", lambda: base_time + 29 * 60 * 1000)
     from soralink import database
@@ -407,7 +416,7 @@ def test_preview_expiry_enforcement(client: FlaskClient, monkeypatch: pytest.Mon
     # Confirm
     res_confirm = client.post(
         "/api/voice_request/confirm",
-        json={"preview_id": preview_id, "intent_id": "water_request"},
+        json=_selected_confirmation(client, preview, "water_request"),
     )
     assert res_confirm.status_code in (200, 201)
 
@@ -453,7 +462,7 @@ def test_preview_ownership_and_cross_passenger_denial(client: FlaskClient):
         json={"preview_id": p_id, "intent_id": "water_request"},
     )
     assert res_cross_confirm.status_code == 403
-    assert res_cross_confirm.json["error"]["code"] == "FORBIDDEN"
+    assert res_cross_confirm.json["error"]["code"] == "PREVIEW_NOT_OWNED"
 
     # Passenger B tries to reject Passenger A's preview
     res_cross_reject = client.post(
@@ -461,7 +470,7 @@ def test_preview_ownership_and_cross_passenger_denial(client: FlaskClient):
         json={"preview_id": p_id},
     )
     assert res_cross_reject.status_code == 403
-    assert res_cross_reject.json["error"]["code"] == "FORBIDDEN"
+    assert res_cross_reject.json["error"]["code"] == "PREVIEW_NOT_OWNED"
 
 
 # =============================================================================
@@ -490,9 +499,15 @@ def test_request_created_only_upon_explicit_confirmation(client: FlaskClient):
         conn.close()
 
     # Passenger explicitly confirms
+    missing_selection = client.post(
+        "/api/voice_request/confirm",
+        json={"preview_id": p_id, "intent_id": "water_request", "transcript": preview["transcript"]},
+    )
+    assert missing_selection.status_code == 422
+    assert missing_selection.json["error"]["code"] == "SELECTION_REQUIRED"
     res = client.post(
         "/api/voice_request/confirm",
-        json={"preview_id": p_id, "intent_id": "water_request"},
+        json=_selected_confirmation(client, preview, "water_request"),
     )
     assert res.status_code == 201
     assert res.json["data"]["status"] == "PENDING"
@@ -517,14 +532,15 @@ def test_duplicate_confirmation_and_conflict_handling(client: FlaskClient):
         transcript="Water please",
         intent_id="water_request",
         confidence=0.9,
-        alternatives=[],
+        alternatives=[{"intent_id": "blanket_request"}],
     )
-    p_id = preview["id"]
+    winner = _selected_confirmation(client, preview, "water_request")
+    competitor = _selected_confirmation(client, preview, "blanket_request")
 
     # First confirmation
     res1 = client.post(
         "/api/voice_request/confirm",
-        json={"preview_id": p_id, "intent_id": "water_request"},
+        json=winner,
     )
     assert res1.status_code == 201
     req_id = res1.json["data"]["request_id"]
@@ -532,18 +548,278 @@ def test_duplicate_confirmation_and_conflict_handling(client: FlaskClient):
     # Duplicate confirmation of same preview with same intent
     res2 = client.post(
         "/api/voice_request/confirm",
-        json={"preview_id": p_id, "intent_id": "water_request"},
+        json=winner,
     )
     assert res2.status_code == 200
     assert res2.json["data"]["request_id"] == req_id
+    assert res2.json == res1.json
 
     # Attempt to confirm same consumed preview with a conflicting intent
     res3 = client.post(
         "/api/voice_request/confirm",
-        json={"preview_id": p_id, "intent_id": "blanket_request"},
+        json=competitor,
     )
     assert res3.status_code == 409
-    assert res3.json["error"]["code"] == "PREVIEW_ALREADY_CONSUMED"
+    assert res3.json["error"]["code"] == "PREVIEW_CONSUMED"
+
+
+def test_voice_allowlist_token_and_edited_transcript(client, monkeypatch):
+    session = _login_passenger(client)
+    preview = voice_previews.create_voice_preview(session, "Water please", "water_request", 0.9, [])
+    body = _selected_confirmation(client, preview, "water_request")
+    unauthorized = client.post("/api/voice_request/select", json={**body, "intent_id": "blanket_request", "action": "choose"})
+    assert unauthorized.json["error"]["code"] == "INTENT_NOT_IN_PREVIEW"
+    forged = client.post("/api/voice_request/confirm", json={**body, "selection_id": "forged"})
+    assert forged.json["error"]["code"] == "SELECTION_REQUIRED"
+    update = "  A blanket, please!  "
+    mismatch = client.post("/api/voice_request/confirm", json={**body, "transcript": update})
+    assert mismatch.json["error"]["code"] == "PREVIEW_INVALIDATED"
+
+    def classify(text):
+        assert text == update
+        return {
+            "transcript": text.strip(),
+            "suggested_intent": {"intent_id": "blanket_request", "score": 0.95},
+            "candidates": [{"intent_id": "blanket_request", "score": 0.95}],
+            "attributes": {}, "outcome": "SUGGESTED", "requires_choice": False,
+        }
+
+    monkeypatch.setattr(classifier, "classify_text", classify)
+    fresh = client.post("/api/voice_request/reclassify", json={"preview_id": preview["id"], "transcript": update})
+    assert fresh.status_code == 200, fresh.json
+    fresh = fresh.json["data"]
+    assert fresh["preview_id"] != preview["id"]
+    assert fresh["transcript"] == update
+    assert fresh["intent_id"] == "blanket_request"
+    stale = client.post("/api/voice_request/confirm", json=body)
+    assert stale.json["error"]["code"] == "PREVIEW_INVALIDATED"
+    completed = client.post("/api/voice_request/confirm", json=_selected_confirmation(
+        client, {"id": fresh["preview_id"], "transcript": fresh["transcript"]}, "blanket_request",
+    ))
+    assert completed.status_code == 201 and completed.json["data"]["confirmation_source"] == "voice"
+
+
+@pytest.fixture
+def edited_preview_result(monkeypatch):
+    calls = []
+
+    def classify(transcript):
+        calls.append(transcript)
+        return {
+            "transcript": transcript, "language": None,
+            "suggested_intent": {"intent_id": "water_request", "score": 0.9},
+            "candidates": [], "attributes": {}, "outcome": "SUGGESTED", "requires_choice": False,
+        }
+
+    monkeypatch.setattr(pipeline, "process_edited_transcript", classify)
+    return calls
+
+
+@pytest.mark.parametrize("invalidated", [False, True])
+def test_reclassification_creates_one_replacement(
+    client, app, db_connection, monkeypatch, edited_preview_result, invalidated,
+):
+    session_id = _login_passenger(client)
+    preview = voice_previews.create_voice_preview(session_id, "Water please", "water_request", 0.9, [])
+    original = _selected_confirmation(client, preview, "water_request")
+    source = {"preview_id": preview["id"]}
+    if invalidated:
+        assert client.post("/api/voice_request/invalidate", json=source).status_code == 200
+    edit = {**source, "transcript": "A glass of water please"}
+    endpoint = "/api/voice_request/reclassify"
+    result = client.post(endpoint, json=edit)
+    assert result.status_code == 200, result.json
+    child = result.json["data"]
+    assert child["preview_id"] != preview["id"]
+    assert child["transcript"] == edit["transcript"]
+
+    from soralink import create_app
+    token = client.get_cookie(app.config["SESSION_COOKIE_NAME"]).value
+    restarted_client = create_app("test").test_client()
+    retry = restarted_client.post(endpoint, json=edit, headers={"Authorization": f"Bearer {token}"})
+    assert retry.status_code == 200
+    assert retry.json == result.json
+    assert edited_preview_result == [edit["transcript"]]
+    competing = client.post(endpoint, json={**edit, "transcript": "A different edit"})
+    assert (competing.status_code, competing.json["error"]["code"]) == (409, "PREVIEW_ALREADY_RECLASSIFIED")
+    assert db_connection.execute("SELECT COUNT(*) FROM voice_previews").fetchone()[0] == 2
+    assert db_connection.execute("SELECT COUNT(*) FROM voice_preview_revisions").fetchone()[0] == 1
+
+    stale = client.post("/api/voice_request/confirm", json=original)
+    assert stale.json["error"]["code"] == "PREVIEW_INVALIDATED"
+    bypass = client.post("/api/voice_request/confirm", json={
+        **original, "preview_id": child["preview_id"], "transcript": child["transcript"],
+    })
+    assert bypass.json["error"]["code"] == "SELECTION_REQUIRED"
+    selection = _selected_confirmation(
+        client, {"id": child["preview_id"], "transcript": child["transcript"]}, "water_request",
+    )
+    assert client.post("/api/voice_request/confirm", json=selection).status_code == 201
+    from soralink import database
+    monkeypatch.setattr(database, "now_ms", lambda: preview["expires_at_ms"])
+    after_expiry = client.post(endpoint, json=edit)
+    assert (after_expiry.status_code, after_expiry.json["error"]["code"]) == (410, "PREVIEW_EXPIRED")
+
+
+@pytest.mark.parametrize(
+    ("state", "status", "code"),
+    [
+        ("expired", 410, "PREVIEW_EXPIRED"),
+        ("invalidated_expired", 410, "PREVIEW_EXPIRED"),
+        ("rejected", 409, "PREVIEW_REJECTED"),
+        ("consumed", 409, "PREVIEW_CONSUMED"),
+        ("other_passenger", 403, "PREVIEW_NOT_OWNED"),
+        ("missing", 404, "PREVIEW_NOT_FOUND"),
+        ("invalid_transcript", 400, "BAD_REQUEST"),
+        ("unauthenticated", 401, "UNAUTHENTICATED"),
+    ],
+)
+def test_reclassification_rejects_invalid_source(
+    client, app, db_connection, monkeypatch, edited_preview_result, state, status, code,
+):
+    from soralink import database
+    session_id = _login_passenger(client)
+    preview = voice_previews.create_voice_preview(session_id, "Water please", "water_request", 0.9, [])
+    original = _selected_confirmation(client, preview, "water_request")
+    source = {"preview_id": preview["id"]}
+    if state == "invalidated_expired":
+        assert client.post("/api/voice_request/invalidate", json=source).status_code == 200
+    if state in ("expired", "invalidated_expired"):
+        monkeypatch.setattr(database, "now_ms", lambda: preview["expires_at_ms"])
+        select = client.post("/api/voice_request/select", json={**original, "action": "choose"})
+        confirm = client.post("/api/voice_request/confirm", json=original)
+        for response in (select, confirm):
+            assert (response.status_code, response.json["error"]["code"]) == (410, "PREVIEW_EXPIRED")
+        if state == "invalidated_expired":
+            invalidate = client.post("/api/voice_request/invalidate", json=source)
+            assert (invalidate.status_code, invalidate.json["error"]["code"]) == (410, "PREVIEW_EXPIRED")
+    if state == "rejected":
+        assert client.post("/api/voice_request/none_of_these", json=source).status_code == 200
+    if state == "consumed":
+        assert client.post("/api/voice_request/confirm", json=original).status_code == 201
+    if state == "other_passenger":
+        _login_passenger(client, "14B", "DEMO-14B")
+    if state == "missing":
+        source["preview_id"] = "missing"
+    if state == "unauthenticated":
+        client = app.test_client()
+
+    refused = client.post("/api/voice_request/reclassify", json={
+        **source, "transcript": "  " if state == "invalid_transcript" else "A glass of water please",
+    })
+    assert (refused.status_code, refused.json["error"]["code"]) == (status, code)
+    assert edited_preview_result == []
+    assert db_connection.execute("SELECT COUNT(*) FROM voice_previews").fetchone()[0] == 1
+
+
+def test_original_preview_expiring_during_classification_is_rechecked(client, db_connection, monkeypatch):
+    from soralink import database
+    session_id = _login_passenger(client)
+    preview = voice_previews.create_voice_preview(session_id, "Water please", "water_request", 0.9, [])
+
+    def classify(_transcript):
+        monkeypatch.setattr(database, "now_ms", lambda: preview["expires_at_ms"])
+        return {"transcript": "A glass of water please", "outcome": "UNRELIABLE"}
+
+    monkeypatch.setattr(pipeline, "process_edited_transcript", classify)
+    refused = client.post("/api/voice_request/reclassify", json={
+        "preview_id": preview["id"], "transcript": "A glass of water please",
+    })
+    assert (refused.status_code, refused.json["error"]["code"]) == (410, "PREVIEW_EXPIRED")
+    assert db_connection.execute("SELECT COUNT(*) FROM voice_previews").fetchone()[0] == 1
+    assert db_connection.execute("SELECT COUNT(*) FROM voice_preview_revisions").fetchone()[0] == 0
+
+
+def test_reclassification_can_retry_transient_inference_failure(
+    client, db_connection, monkeypatch, edited_preview_result,
+):
+    from soralink.ai.interfaces import VoiceProcessingError
+    session_id = _login_passenger(client)
+    preview = voice_previews.create_voice_preview(session_id, "Water please", "water_request", 0.9, [])
+    original = _selected_confirmation(client, preview, "water_request")
+    payload = {"preview_id": preview["id"], "transcript": "A glass of water please"}
+
+    def busy(_transcript):
+        raise VoiceProcessingError("MODEL_BUSY", "Try again.", 503)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pipeline, "process_edited_transcript", busy)
+        failure = client.post("/api/voice_request/reclassify", json=payload)
+    assert (failure.status_code, failure.json["error"]["code"]) == (503, "MODEL_BUSY")
+    assert db_connection.execute("SELECT COUNT(*) FROM voice_preview_revisions").fetchone()[0] == 0
+    stale = client.post("/api/voice_request/confirm", json=original)
+    assert stale.json["error"]["code"] == "PREVIEW_INVALIDATED"
+    retry = client.post("/api/voice_request/reclassify", json=payload)
+    assert retry.status_code == 200
+    assert edited_preview_result == [payload["transcript"]]
+    assert db_connection.execute("SELECT COUNT(*) FROM voice_preview_revisions").fetchone()[0] == 1
+
+
+def test_parallel_identical_reclassification_creates_one_replacement(app, client, db_connection, monkeypatch):
+    from threading import Barrier
+    session_id = _login_passenger(client)
+    preview = voice_previews.create_voice_preview(session_id, "Water please", "water_request", 0.9, [])
+    token = client.get_cookie(app.config["SESSION_COOKIE_NAME"]).value
+    entered_inference = Barrier(2, timeout=5)
+
+    def classify(transcript):
+        entered_inference.wait()
+        return {"transcript": transcript, "outcome": "UNRELIABLE"}
+
+    def reclassify(_):
+        return app.test_client().post(
+            "/api/voice_request/reclassify",
+            json={"preview_id": preview["id"], "transcript": "A glass of water please"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    monkeypatch.setattr(pipeline, "process_edited_transcript", classify)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.map(reclassify, (0, 1))
+    assert first.status_code == second.status_code == 200
+    assert first.json == second.json
+    assert db_connection.execute("SELECT COUNT(*) FROM voice_previews").fetchone()[0] == 2
+    assert db_connection.execute("SELECT COUNT(*) FROM voice_preview_revisions").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("competing", [False, True])
+def test_parallel_voice_confirmation_and_restart(app, client, db_connection, competing):
+    session_id = _login_passenger(client)
+    preview = voice_previews.create_voice_preview(
+        session_id, "Water or blanket", "water_request", 0.6, [{"intent_id": "blanket_request"}],
+    )
+    first = _selected_confirmation(client, preview, "water_request")
+    second = _selected_confirmation(client, preview, "blanket_request") if competing else first
+    token = client.get_cookie(app.config["SESSION_COOKIE_NAME"]).value
+
+    def confirm(body, application=app):
+        response = application.test_client().post(
+            "/api/voice_request/confirm", json=body, headers={"Authorization": f"Bearer {token}"},
+        )
+        return response.status_code, response.json, body
+
+    db_connection.execute("""
+        CREATE TRIGGER force_receipt_rollback BEFORE INSERT ON voice_confirmation_receipts
+        BEGIN SELECT RAISE(ABORT, 'injected receipt failure'); END
+    """)
+    with pytest.raises(sqlite3.IntegrityError, match="injected receipt failure"):
+        confirm(first)
+    assert db_connection.execute("SELECT COUNT(*) FROM requests").fetchone()[0] == 0
+    assert db_connection.execute("SELECT COUNT(*) FROM request_events").fetchone()[0] == 0
+    assert voice_previews.get_voice_preview(preview["id"])["consumed_at_ms"] is None
+    db_connection.execute("DROP TRIGGER force_receipt_rollback")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(confirm, (first, second)))
+    assert sorted(row[0] for row in results) == ([201, 409] if competing else [200, 201])
+    assert db_connection.execute("SELECT COUNT(*) FROM voice_confirmation_receipts").fetchone()[0] == 1
+    assert db_connection.execute("SELECT COUNT(*) FROM request_events WHERE event_type = 'CREATED'").fetchone()[0] == 1
+
+    from soralink import create_app
+    _, receipt, winning_body = next(row for row in results if row[0] == 201)
+    replay_status, replay_receipt, _ = confirm(winning_body, create_app("test"))
+    assert replay_status == 200
+    assert replay_receipt == receipt
 
 
 def test_none_of_these_fallback_behavior(client: FlaskClient):

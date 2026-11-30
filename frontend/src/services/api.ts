@@ -74,7 +74,8 @@ async function request<T = any>(
   }
 
   // Automatic session recovery for passenger routes if 401 or 403 occurs
-  if (isPassengerPath && (res.status === 401 || res.status === 403) && !(options as any)?._retried) {
+  if (isPassengerPath && !path.startsWith("/api/voice_request") &&
+      (res.status === 401 || res.status === 403) && !(options as any)?._retried) {
     try {
       const seat = (typeof localStorage !== "undefined" && localStorage.getItem("soralink_passenger_seat")) || "18A"
       const demoCode = seat === "18A" ? "0000" : (seat === "12A" ? "DEMO-12A" : "DEMO-32D")
@@ -130,6 +131,26 @@ async function request<T = any>(
   }
 
   return json.data as T
+}
+
+type VoicePreview = {
+  preview_id: string
+  transcript: string
+  language: string | null
+  intent_id: string | null
+  confidence: number
+  needs_confirmation: boolean
+  alternatives: Array<{
+    intent_id: string
+    label: string
+    priority: string
+    confidence: number
+  }>
+  outcome: "SUGGESTED" | "REQUIRES_CHOICE" | "UNRELIABLE"
+  attributes: Record<string, string>
+  candidates: Array<{ intent_id: string; score: number }>
+  requires_choice: boolean
+  allow_none_of_these: boolean
 }
 
 export const api = {
@@ -261,31 +282,34 @@ export const api = {
     const formData = new FormData()
     formData.append("audio", audioBlob, filename)
 
-    return request<{
-      preview_id: string
-      transcript: string
-      language?: string
-      intent_id?: string
-      confidence: number
-      needs_confirmation: boolean
-      alternatives: Array<{
-        intent_id: string
-        label: string
-        priority: string
-        confidence: number
-      }>
-      outcome: "SUGGESTED" | "REQUIRES_CHOICE" | "UNRELIABLE"
-      attributes: Record<string, string>
-      candidates: Array<{ intent_id: string; score: number }>
-      requires_choice: boolean
-      allow_none_of_these: boolean
-    }>("/api/voice_request", {
+    return request<VoicePreview>("/api/voice_request", {
       method: "POST",
       body: formData,
     })
   },
 
-  async confirmVoiceRequest(preview_id: string, intent_id: string) {
+  async reclassifyVoiceRequest(preview_id: string, transcript: string) {
+    return request<VoicePreview>("/api/voice_request/reclassify", {
+      method: "POST",
+      body: JSON.stringify({ preview_id, transcript }),
+    })
+  },
+
+  async selectVoiceChoice(preview_id: string, intent_id: string, transcript: string, action: "choose" | "accept_suggestion") {
+    return request<{ selection_id: string }>("/api/voice_request/select", {
+      method: "POST",
+      body: JSON.stringify({ preview_id, intent_id, transcript, action }),
+    })
+  },
+
+  async invalidateVoiceRequest(preview_id: string) {
+    return request<{ invalidated: boolean }>("/api/voice_request/invalidate", {
+      method: "POST",
+      body: JSON.stringify({ preview_id }),
+    })
+  },
+
+  async confirmVoiceRequest(preview_id: string, intent_id: string, transcript: string, selection_id: string) {
     return request<{
       request_id: string
       id: string
@@ -295,12 +319,11 @@ export const api = {
       priority: string
       created_at: number
       request: any
+      confirmation_source: "voice"
     }>("/api/voice_request/confirm", {
       method: "POST",
-      body: JSON.stringify({
-        preview_id,
-        intent_id,
-      }),
+      signal: AbortSignal.timeout(10000),
+      body: JSON.stringify({ preview_id, intent_id, transcript, selection_id }),
     })
   },
 

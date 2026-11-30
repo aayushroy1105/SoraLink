@@ -5,9 +5,11 @@ from . import socketio
 
 def request_created(created):
     # Emit Socket.IO notifications only after durable database commit
+    event_id = f"request:{created['id']}:created"
     socketio.emit(
         "request_created",
         {
+            "event_id": event_id,
             "request": {
                 "request_id": created["id"],
                 "id": created["id"],
@@ -29,6 +31,7 @@ def request_created(created):
     socketio.emit(
         "request_updated",
         {
+            "event_id": event_id,
             "request_id": created["id"],
             "seat_label": created["seat_label"],
             "status": created["status"],

@@ -9,12 +9,14 @@ import { ActivePABanner } from "../components/ActivePABanner"
 import type { Language, PassengerRequest, PABroadcast, RequestCategory } from "../types"
 import { playCabinChime, playSoftTap } from "../utils/audio"
 import { translations } from "../utils/translations"
+import { getIntentDisplay } from "../data/canonicalData"
 
 type PassengerHomeProps = {
   currentLanguage: Language
   activeBroadcast: PABroadcast | null
   myRequests: PassengerRequest[]
   handleCancelRequest: (id: string) => void
+  refreshRequests: () => void
   handleCreateRequest: (data: {
     category: RequestCategory
     subDetails: string
@@ -29,11 +31,13 @@ export function PassengerHome({
   myRequests,
   handleCancelRequest,
   handleCreateRequest,
+  refreshRequests,
 }: PassengerHomeProps) {
   const [activeCategoryModal, setActiveCategoryModal] =
     useState<RequestCategory | null>(null)
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false)
   const [isTypedModalOpen, setIsTypedModalOpen] = useState(false)
+  const [confirmedIntent, setConfirmedIntent] = useState<RequestCategory | null>(null)
 
   const activeCountByCategory = myRequests
     .filter((r) => r.status === "PENDING" || r.status === "ACKNOWLEDGED")
@@ -171,8 +175,9 @@ export function PassengerHome({
         onClose={() => setIsVoiceModalOpen(false)}
         currentLanguage={currentLanguage}
         onSwitchToTyped={() => setIsTypedModalOpen(true)}
-        onSubmit={(data) => {
-          handleCreateRequest(data)
+        onConfirmed={(receipt) => {
+          setConfirmedIntent(receipt.intent_id as RequestCategory)
+          refreshRequests()
         }}
       />
 
@@ -185,6 +190,9 @@ export function PassengerHome({
           handleCreateRequest(data)
         }}
       />
+      <div className="sr-only" role="status">
+        {confirmedIntent ? "Sent to crew · " + getIntentDisplay(confirmedIntent, currentLanguage).label : ""}
+      </div>
     </main>
   )
 }

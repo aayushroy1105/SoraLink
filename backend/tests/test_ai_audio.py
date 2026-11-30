@@ -311,8 +311,9 @@ def test_model_busy_when_semaphore_is_held(monkeypatch):
 
 def test_semaphore_released_when_inference_fails(fake_whisper):
     fake_whisper(raises=RuntimeError("decode exploded"))
-    with pytest.raises(RuntimeError):
+    with pytest.raises(VoiceProcessingError) as exc:
         pipeline.process_voice_preview(make_wav(1.0), "audio/wav")
+    assert_error(exc, "TRANSCRIPTION_FAILED", 503)
     assert voice._INFERENCE_SEMAPHORE.acquire(timeout=1.0)
     voice._INFERENCE_SEMAPHORE.release()
 
@@ -359,8 +360,9 @@ def test_temp_file_removed_after_success(fake_whisper, fake_classifier):
 def test_temp_file_removed_when_inference_raises(fake_whisper):
     fake_whisper(raises=RuntimeError("whisper crashed"))
     before = temp_audio_files()
-    with pytest.raises(RuntimeError):
+    with pytest.raises(VoiceProcessingError) as exc:
         pipeline.process_voice_preview(make_wav(1.0), "audio/wav")
+    assert_error(exc, "TRANSCRIPTION_FAILED", 503)
     assert temp_audio_files() == before, "temp audio file leaked on exception"
 
 
@@ -555,12 +557,12 @@ def test_voice_pipeline_accepts_model_replacements():
     def recognize(payload: bytes, extension: str) -> SpeechResult:
         assert payload == b"test audio"
         assert extension == ".wav"
-        return SpeechResult("A blanket please", "en", 1.0, "cpu")
+        return SpeechResult("A  blanket please", "en", 1.0, "cpu")
 
     def classify(transcript: str) -> ClassificationResult:
         candidate = {"intent_id": "blanket_request", "score": 0.9}
         return {
-            "transcript": transcript,
+            "transcript": " ".join(transcript.split()),
             "suggested_intent": candidate,
             "attributes": {},
             "candidates": [candidate],
@@ -572,4 +574,5 @@ def test_voice_pipeline_accepts_model_replacements():
         b"test audio", "audio/wav", recognize=recognize, classify=classify
     )
     assert result["language"] == "en"
+    assert result["transcript"] == "A  blanket please"
     assert result["suggested_intent"] == {"intent_id": "blanket_request", "score": 0.9}

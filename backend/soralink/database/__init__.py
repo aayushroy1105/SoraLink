@@ -88,17 +88,17 @@ def init_db() -> None:
 
 @contextmanager
 def transaction(
-    connection: sqlite3.Connection,
+    connection: sqlite3.Connection, *, immediate: bool = False,
 ) -> Iterator[sqlite3.Connection]:
     """Run statements atomically, rolling back if an error occurs."""
-    connection.execute("BEGIN")
+    connection.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
     try:
         yield connection
-    except Exception:
-        connection.rollback()
-        raise
-    else:
         connection.commit()
+    except BaseException:
+        if connection.in_transaction:
+            connection.rollback()
+        raise
 
 
 def now_ms() -> int:

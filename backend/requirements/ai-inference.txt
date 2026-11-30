@@ -1,11 +1,13 @@
 -r base.txt
-# Install the appropriate PyTorch build for CUDA where needed.
-torch>=2.7,<3
-faster-whisper>=1.1
-ctranslate2>=4.5
-# PyAV 19 removed an argument used by some faster-whisper versions.
-av>=11,<19
-setfit>=1.1
-sentence-transformers>=3.0
-transformers>=4.44
-numpy>=1.26
+# Runtime versions verified with the recovered exports on Python 3.13 arm64.
+torch==2.10.0
+faster-whisper==1.2.1
+ctranslate2==4.8.3
+# PyAV 19 removes an argument used by this faster-whisper release.
+av==18.1.1
+setfit==1.2.0
+sentence-transformers==6.2.0
+transformers==5.20.2
+# The recovered pickle contains a scikit-learn classification head.
+scikit-learn==1.9.1
+numpy==2.5.4

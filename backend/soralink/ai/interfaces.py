@@ -34,7 +34,7 @@ class ClassificationResult(TypedDict):
 
 
 class VoicePipelineResult(ClassificationResult):
-    language: str
+    language: str | None
 
 
 class SpeechRecognizer(Protocol):

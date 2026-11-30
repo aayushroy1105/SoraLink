@@ -73,6 +73,7 @@ def register(app):
             "created_at": created["created_at_ms"],
             "notes": created["notes"],
             "request": created,
+            "confirmation_source": "manual",
         }
         return success(resp_data, status_code)
 

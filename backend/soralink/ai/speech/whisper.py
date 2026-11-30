@@ -127,6 +127,7 @@ class _VoiceState:
     model: Any = None
     device: str | None = None
     compute_type: str | None = None
+    requested_compute_type: str | None = None
     load_error: str | None = None
 
 
@@ -153,11 +154,14 @@ def init_voice_model(force: bool = False) -> bool:
         if _VOICE.model is not None and not force:
             return True
         _VOICE.model = None
+        _VOICE.device = None
+        _VOICE.compute_type = None
+        _VOICE.requested_compute_type = None
         _VOICE.load_error = None
 
         model_dir = _whisper_dir()
-        if not (model_dir / "model.bin").is_file():
-            _VOICE.load_error = "whisper weights not found"
+        if not all((model_dir / filename).is_file() for filename in ("model.bin", "tokenizer.json", "config.json")):
+            _VOICE.load_error = "whisper export is incomplete"
             return False
 
         try:
@@ -184,8 +188,9 @@ def init_voice_model(force: bool = False) -> bool:
                 last_error = f"{type(exc).__name__}: {exc}"
                 continue
             _VOICE.model = model
-            _VOICE.device = device
-            _VOICE.compute_type = compute_type
+            _VOICE.device = model.model.device
+            _VOICE.compute_type = model.model.compute_type
+            _VOICE.requested_compute_type = compute_type
             return True
 
         _VOICE.load_error = last_error
@@ -323,7 +328,16 @@ def recognize(audio_bytes: bytes, extension: str) -> SpeechResult:
         with temp_path.open("wb") as handle:
             handle.write(audio_bytes)
         samples = _decode_samples(temp_path)
-        transcript, language, duration = _transcribe(_VOICE.model, samples)
+        try:
+            transcript, language, duration = _transcribe(_VOICE.model, samples)
+        except VoiceProcessingError:
+            raise
+        except Exception as exc:
+            raise VoiceProcessingError(
+                "TRANSCRIPTION_FAILED",
+                "Voice recognition failed. Try again or choose a request card.",
+                503,
+            ) from exc
         return SpeechResult(transcript, language, duration, _VOICE.device)
     finally:
         try:

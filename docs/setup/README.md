@@ -1,22 +1,25 @@
 # Developer setup
 
-Follow the [root README](../../README.md) for install and launch commands. The Vite project lives in `frontend/` and uses `package-lock.json`. The Flask entry point is `backend/run.py` and the Python virtual environment lives in `backend/.venv/`.
+Use the [root README](../../README.md#install) for dependency installation and demo invitations. Start with [.env.example](../../.env.example). Flask and the seed script load the root `.env`. Vite reads the root environment for its bind address, port, TLS paths, and proxy target. Shell values override file values. Database and model path overrides can be absolute or relative to the project root.
 
-Start from the defaults in [.env.example](../../.env.example). `backend/run.py` and the demo seed command load the root `.env`. Vite reads the root `.env` for its host, port, and proxy target. Use OS environment variables for per-command overrides. Keep the browser on the Vite origin for both the REST and WebSocket paths.
+## Loopback development
 
-Run the backend tests with `backend/.venv/bin/python -m pytest backend/tests -q`. The tests use pytest temporary databases and deterministic AI fakes. For an interactive smoke test, take a disposable copy of the database before starting Flask:
+Use two terminals in the clone root. To test local inference, run the AI Python interpreter. For a base install, use `backend/.venv/bin/python`.
 
-```sh
-backend/.venv/bin/python - <<'PY'
-from contextlib import closing
-import sqlite3
-
-with closing(sqlite3.connect("file:data/database/soralink.db?mode=ro", uri=True)) as source:
-    with closing(sqlite3.connect("data/database/smoke.db")) as smoke:
-        source.backup(smoke)
-        assert smoke.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-PY
-SORALINK_DB_PATH=data/database/smoke.db backend/.venv/bin/python backend/run.py
+```bash
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 SORALINK_DEBUG=0 \
+  SORALINK_COOKIE_SECURE=0 SORALINK_CORS_ORIGINS=http://127.0.0.1:3000 \
+  backend/.venv-ai/bin/python backend/run.py
 ```
 
-Use the same copy only for a single smoke-test run. Seed demo invitations explicitly if testing a fresh database. Check [the local network guide](NETWORK_SETUP.md) before testing from a phone or another computer.
+```bash
+npm --prefix frontend run dev
+```
+
+Use `http://127.0.0.1:3000/` for passengers and `http://127.0.0.1:3000/crew` for crew. This profile assumes the default Vite loopback bind and no TLS variables. Check `/api/health` through Vite. Stop both servers with Ctrl-C. Use the [LAN HTTPS guide](NETWORK_SETUP.md) for phones or a certificate configured for the LAN IP.
+
+## Disposable smoke-test database
+
+Point `SORALINK_DB_PATH` at a fresh path under a temporary directory before seeding and starting Flask. For a smoke test that needs existing data, make a SQLite backup to a private temporary path using the SQLite shell or its Python backup API. SQLite's backup API includes committed WAL changes. Use synthetic data for public demos.
+
+Run [the quality checks](../../README.md#test) before publishing changes.

@@ -61,6 +61,43 @@ def _login_crew(client: FlaskClient) -> dict[str, Any]:
 # 1. Socket.IO Connection Authentication and Validation
 # ============================================================================
 
+def test_engineio_accepts_only_configured_lan_browser_origin(seeded_db, monkeypatch):
+    from soralink import create_app
+
+    origin = "https://192.0.2.10:3000"
+    monkeypatch.setenv("SORALINK_CORS_ORIGINS", origin)
+    app = create_app("test")
+    with app.test_client() as client:
+        endpoint = "/socket.io/?EIO=4&transport=polling"
+        assert client.get(endpoint, headers={"Origin": origin}).status_code == 200
+        assert client.get(endpoint, headers={"Origin": "http://127.0.0.1:3000"}).status_code == 400
+
+    monkeypatch.delenv("SORALINK_CORS_ORIGINS")
+    app = create_app("test")
+    with app.test_client() as client:
+        assert client.get(endpoint, headers={"Origin": "http://localhost"}).status_code == 200
+        assert client.get(endpoint, headers={"Origin": "https://192.0.2.10:3000"}).status_code == 400
+
+
+def test_reply_after_acknowledgement_survives_passenger_snapshot(app):
+    passenger = app.test_client()
+    _login_passenger(passenger)
+    crew = app.test_client()
+    _login_crew(crew)
+    requested = passenger.post("/api/requests", json={"intent_id": "water_request"})
+    request_id = requested.json["data"]["id"]
+    endpoint = f"/api/crew/requests/{request_id}/acknowledge"
+    assert crew.post(endpoint, json={}).status_code == 200
+    assert crew.post(endpoint, json={"response_id": "invalid"}).status_code == 400
+
+    response = crew.post(endpoint, json={"response_id": "request_acknowledged"})
+    assert response.status_code == 200
+    assert response.json["data"]["request"]["crew_reply_id"] == "request_acknowledged"
+    snapshot = passenger.get("/api/passenger/state").json["data"]["requests"][0]
+    assert snapshot["crew_reply_id"] == "request_acknowledged"
+    assert snapshot["crew_reply_text_en"] == "A crew member has acknowledged your request."
+
+
 def test_socket_connection_with_valid_passenger_cookie(app: Flask, client: FlaskClient):
     """Valid passenger session cookie connects and receives connection_ready with seat info."""
     data = _login_passenger(client, seat_label="18A")

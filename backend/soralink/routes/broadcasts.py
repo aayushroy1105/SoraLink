@@ -104,8 +104,15 @@ def register(app):
     @app.post("/api/crew/pa/voice")
     @authenticated("crew")
     def create_voice_broadcast(session):
-        body = request.get_json(silent=True) or {}
-        item = broadcast_service.create_custom_broadcast(session, body)
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return failure("Request body must be a JSON object", 400, "BAD_REQUEST")
+        try:
+            item = broadcast_service.create_custom_broadcast(session, body)
+        except broadcast_service.InvalidBroadcastError as exc:
+            return failure(str(exc), 400, "INVALID_BROADCAST")
+        except broadcast_service.BroadcastAuthorizationError as exc:
+            return failure(str(exc), 403, "FORBIDDEN")
         broadcast_id = item["id"]
         socketio.emit("pa_broadcast_created", item)
 

@@ -12,7 +12,7 @@ import {
   UserCheck,
   Check,
 } from "lucide-react"
-import { playSoftTap } from "../utils/audio"
+import { selectLocalSpeechVoice, playSoftTap } from "../utils/audio"
 
 interface ActiveRequestsProps {
   requests: PassengerRequest[]
@@ -101,7 +101,7 @@ export const ActiveRequests: React.FC<ActiveRequestsProps> = ({
     utterance.onend = () => setIsSpeakingId(null)
     utterance.onerror = () => setIsSpeakingId(null)
 
-    window.speechSynthesis.speak(utterance)
+    if (selectLocalSpeechVoice(utterance)) window.speechSynthesis.speak(utterance)
   }
 
   const crewReplyHeading =

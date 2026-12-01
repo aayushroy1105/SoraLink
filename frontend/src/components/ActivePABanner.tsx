@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from "react"
 import { PABroadcast, Language } from "../types"
 import { Megaphone, Radio, Clock, Volume2, VolumeX, Sparkles } from "lucide-react"
-import { playCabinChime } from "../utils/audio"
+import { selectLocalSpeechVoice, playCabinChime } from "../utils/audio"
 
 interface ActivePABannerProps {
   broadcast: PABroadcast | null
@@ -99,7 +99,7 @@ export const ActivePABanner: React.FC<ActivePABannerProps> = ({
     utterance.onend = () => setIsSpeaking(false)
     utterance.onerror = () => setIsSpeaking(false)
 
-    window.speechSynthesis.speak(utterance)
+    if (selectLocalSpeechVoice(utterance)) window.speechSynthesis.speak(utterance)
   }
 
   const stopSpeaking = () => {

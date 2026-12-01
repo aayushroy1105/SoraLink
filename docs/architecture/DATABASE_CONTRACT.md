@@ -63,7 +63,8 @@ Stores passenger service and assistance requests.
 
 | Column | Type | Rules |
 |---|---|---|
-| request_id | TEXT | Primary key |
+| id | TEXT | Primary key |
+| session_id | TEXT | Required session reference |
 | seat_label | TEXT | Required |
 | intent_id | TEXT | Required; references the approved intent catalog at application level |
 | priority | TEXT | `URGENT` or `ROUTINE` |
@@ -72,7 +73,9 @@ Stores passenger service and assistance requests.
 | updated_at | INTEGER | UTC Unix milliseconds |
 | acknowledged_at | INTEGER | Nullable |
 | completed_at | INTEGER | Nullable |
-| acknowledged_by | TEXT | Nullable crew identifier |
+| acknowledged_by | TEXT | Nullable crew session identifier |
+| notes | TEXT | Nullable passenger note or confirmed voice transcript |
+| crew_reply_id | TEXT | Nullable ID of the latest approved crew reply |
 
 Rules:
 - Generate request IDs on the server.

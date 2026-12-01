@@ -527,6 +527,15 @@ def test_pa_cards_catalog_endpoints(client: FlaskClient):
     assert len(cards_content) >= 6
 
 
+@pytest.mark.parametrize("payload", [{}, {"text_en": "   "}, {"text_en": ["announcement"]}])
+def test_voice_broadcast_rejects_empty_or_invalid_text(client: FlaskClient, payload):
+    _login_crew(client)
+    response = client.post("/api/crew/pa/voice_broadcast", json=payload)
+    assert response.status_code == 400
+    assert response.json["error"]["code"] == "INVALID_BROADCAST"
+    assert client.get("/api/crew/pa/broadcasts").json["data"]["broadcasts"] == []
+
+
 def test_create_voice_broadcast_and_passenger_retrieval(client: FlaskClient):
     """Voice / recorded announcements can be created by crew and retrieved by passengers in all languages."""
     _login_crew(client)

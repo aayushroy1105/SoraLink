@@ -25,7 +25,7 @@ export default defineConfig(({ mode }) => {
     : undefined
   const proxy = {
     "/api": { target, changeOrigin: true },
-    "/socket.io": { target, changeOrigin: true, ws: true },
+    "/socket.io": { target, ws: true },
   }
 
   return {

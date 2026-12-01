@@ -525,10 +525,16 @@ def test_request_created_only_upon_explicit_confirmation(client: FlaskClient):
     finally:
         conn.close()
 
-    # Passenger explicitly confirms
+    invalid = client.post(
+        "/api/voice_request/confirm",
+        json={"preview_id": p_id, "intent_id": "water_request", "transcript": "  "},
+    )
+    assert invalid.status_code == 400
+
+    # Passenger explicitly confirms the edited transcript
     res = client.post(
         "/api/voice_request/confirm",
-        json={"preview_id": p_id, "intent_id": "water_request"},
+        json={"preview_id": p_id, "intent_id": "water_request", "transcript": "Warm water, please."},
     )
     assert res.status_code == 201
     assert res.json["data"]["status"] == "PENDING"
@@ -540,6 +546,8 @@ def test_request_created_only_upon_explicit_confirmation(client: FlaskClient):
         req_row = conn.execute("SELECT * FROM requests WHERE seat_label = '18A'").fetchone()
         assert req_row is not None
         assert req_row["intent_id"] == "water_request"
+        assert req_row["notes"] == "Warm water, please."
+        assert conn.execute("SELECT transcript FROM voice_previews WHERE id = ?", (p_id,)).fetchone()[0] == req_row["notes"]
     finally:
         conn.close()
 
@@ -580,6 +588,36 @@ def test_duplicate_confirmation_and_conflict_handling(client: FlaskClient):
     )
     assert res3.status_code == 409
     assert res3.json["error"]["code"] == "PREVIEW_ALREADY_CONSUMED"
+
+
+def test_concurrent_confirmation_and_rejection_are_exclusive(client: FlaskClient):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    session_id = _login_passenger(client, seat_label="18A")
+    preview = voice_previews.create_voice_preview(session_id, "Water please", "water_request", 0.9, [])
+    session = {"id": session_id, "role": "passenger", "seat_label": "18A"}
+    barrier = Barrier(2, timeout=5)
+
+    def race(operation, *args):
+        barrier.wait()
+        try:
+            operation(session, preview["id"], *args)
+        except voice_previews.PreviewError as exc:
+            return exc.status
+        return 200
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        confirm = pool.submit(race, voice_previews.confirm_preview, "water_request")
+        reject = pool.submit(race, voice_previews.reject_preview)
+        assert sorted((confirm.result(), reject.result())) == [200, 409]
+
+    conn = get_connection()
+    try:
+        request_count = conn.execute("SELECT COUNT(*) FROM requests").fetchone()[0]
+        assert request_count == int(confirm.result() == 200)
+    finally:
+        conn.close()
 
 
 def test_none_of_these_fallback_behavior(client: FlaskClient):

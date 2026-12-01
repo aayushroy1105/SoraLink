@@ -76,11 +76,13 @@ def init_db() -> None:
         if "request_id" not in columns:
             connection.execute("ALTER TABLE voice_previews ADD COLUMN request_id TEXT")
 
-        # Lock before checking so simultaneous startups cannot add notes twice.
+        # Lock before checking so simultaneous startups cannot add columns twice.
         connection.execute("BEGIN IMMEDIATE")
         columns = {row["name"] for row in connection.execute("PRAGMA table_info(requests)")}
         if "notes" not in columns:
             connection.execute("ALTER TABLE requests ADD COLUMN notes TEXT")
+        if "crew_reply_id" not in columns:
+            connection.execute("ALTER TABLE requests ADD COLUMN crew_reply_id TEXT")
         connection.commit()
     finally:
         connection.close()

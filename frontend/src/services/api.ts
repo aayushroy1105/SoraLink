@@ -1,3 +1,6 @@
+import type { RequestCategory } from "../types"
+import { isCrewRoute } from "../utils/routes"
+
 /**
  * SoraLink Real Backend API Service Client
  * Connects React frontend directly to Flask backend endpoints (backend/soralink/routes)
@@ -15,98 +18,32 @@ export interface ApiResponse<T = any> {
 async function request<T = any>(
   path: string,
   options: RequestInit = {},
-  retryCrewSession = true,
 ): Promise<T> {
   const headers = new Headers(options.headers || {})
   if (!(options.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json")
   }
 
-  // Determine active token to avoid session cookie overwrite when testing both in same browser
-  let token: string | null = null
-  const isCrewPath = path.startsWith("/api/crew") || path === "/api/auth/crew"
-  const isPassengerPath = path.startsWith("/api/passenger") || path === "/api/requests" || path.startsWith("/api/voice_request")
-  
-  if (isCrewPath) {
-    token = sessionStorage.getItem("soralink_crew_token") || localStorage.getItem("soralink_crew_token")
-  } else if (isPassengerPath) {
-    token = localStorage.getItem("soralink_passenger_token")
-  } else {
-    // me, health, etc: check current route context
-    const isCrewRoute = typeof window !== "undefined" && (window.location.hash.includes("crew") || window.location.pathname.includes("/crew"))
-    token = isCrewRoute
-      ? (sessionStorage.getItem("soralink_crew_token") || localStorage.getItem("soralink_crew_token") || localStorage.getItem("soralink_passenger_token"))
-      : (localStorage.getItem("soralink_passenger_token") || sessionStorage.getItem("soralink_crew_token") || localStorage.getItem("soralink_crew_token"))
-  }
-
+  const isFollowUp = path.endsWith("/follow_up")
+  const isCrewPath = (path.startsWith("/api/crew") && !isFollowUp) || path === "/api/auth/crew"
+  const isPassengerPath = isFollowUp || path.startsWith("/api/passenger") || path === "/api/requests"
+    || path.startsWith("/api/voice_request") || path === "/api/auth/passenger"
+  const crew = isCrewPath || (!isPassengerPath && isCrewRoute())
+  const token = crew
+    ? sessionStorage.getItem("soralink_crew_token")
+    : localStorage.getItem("soralink_passenger_token")
   if (token && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${token}`)
   }
 
-  let res = await fetch(path, {
-    ...options,
-    headers,
-    credentials: "include", // Include soralink_session cookie
-  })
-
-  // Automatic session recovery for crew routes if 401 or 403 occurs
-  if (retryCrewSession && isCrewPath && (res.status === 401 || res.status === 403) && !(options as any)?._retried) {
-    try {
-      const crewLoginRes = await fetch("/api/auth/crew", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: "crew_demo", password: "history-demo-placeholder", crew_code: "history-demo-placeholder" }),
-        credentials: "include",
-      })
-      const newToken = crewLoginRes.headers.get("X-Session-Token")
-      if (newToken) {
-        try {
-          sessionStorage.setItem("soralink_crew_token", newToken)
-          localStorage.setItem("soralink_crew_token", newToken)
-        } catch {}
-        headers.set("Authorization", `Bearer ${newToken}`)
-        res = await fetch(path, {
-          ...options,
-          headers,
-          credentials: "include",
-        })
-      }
-    } catch {}
-  }
-
-  // Automatic session recovery for passenger routes if 401 or 403 occurs
-  if (isPassengerPath && (res.status === 401 || res.status === 403) && !(options as any)?._retried) {
-    try {
-      const seat = (typeof localStorage !== "undefined" && localStorage.getItem("soralink_passenger_seat")) || "18A"
-      const demoCode = seat === "18A" ? "0000" : (seat === "12A" ? "DEMO-12A" : "DEMO-32D")
-      const passLoginRes = await fetch("/api/auth/passenger", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ seat_label: seat, demo_code: demoCode, invite_code: demoCode }),
-        credentials: "include",
-      })
-      const newToken = passLoginRes.headers.get("X-Session-Token")
-      if (newToken) {
-        try {
-          localStorage.setItem("soralink_passenger_token", newToken)
-        } catch {}
-        headers.set("Authorization", `Bearer ${newToken}`)
-        res = await fetch(path, {
-          ...options,
-          headers,
-          credentials: "include",
-        })
-      }
-    } catch {}
-  }
+  const res = await fetch(path, { ...options, headers, credentials: "include" })
 
   // Capture session token from response header if server emitted it
   const sessionTokenHeader = res.headers.get("X-Session-Token")
   if (sessionTokenHeader) {
-    if (isCrewPath || (typeof window !== "undefined" && window.location.hash.includes("crew"))) {
+    if (crew) {
       try {
         sessionStorage.setItem("soralink_crew_token", sessionTokenHeader)
-        localStorage.setItem("soralink_crew_token", sessionTokenHeader)
       } catch {}
     } else {
       try {
@@ -193,6 +130,7 @@ export const api = {
   },
 
   async logout(role?: "passenger" | "crew") {
+    const logout = request<{ logged_out: boolean }>("/api/auth/logout", { method: "POST" })
     try {
       if (role === "crew") {
         sessionStorage.removeItem("soralink_crew_token")
@@ -213,10 +151,7 @@ export const api = {
         }
       }
     } catch {}
-    return request<{ logged_out: boolean }>("/api/auth/logout", {
-      method: "POST",
-      body: JSON.stringify({}),
-    })
+    return logout
   },
 
   // Passenger state & requests
@@ -258,7 +193,7 @@ export const api = {
   },
 
   // Voice AI Preview Pipeline
-  async uploadVoiceRequest(audioBlob: Blob, filename = "audio.webm") {
+  async uploadVoiceRequest(audioBlob: Blob, filename = "audio.webm", signal?: AbortSignal) {
     const formData = new FormData()
     formData.append("audio", audioBlob, filename)
 
@@ -266,11 +201,11 @@ export const api = {
       preview_id: string
       transcript: string
       language?: string
-      intent_id?: string
+      intent_id: RequestCategory | null
       confidence: number
       needs_confirmation: boolean
       alternatives: Array<{
-        intent_id: string
+        intent_id: RequestCategory
         label: string
         priority: string
         confidence: number
@@ -283,10 +218,11 @@ export const api = {
     }>("/api/voice_request", {
       method: "POST",
       body: formData,
+      signal,
     })
   },
 
-  async confirmVoiceRequest(preview_id: string, intent_id: string) {
+  async confirmVoiceRequest(preview_id: string, intent_id: string, transcript: string) {
     return request<{
       request_id: string
       id: string
@@ -301,6 +237,7 @@ export const api = {
       body: JSON.stringify({
         preview_id,
         intent_id,
+        transcript,
       }),
     })
   },
@@ -397,7 +334,7 @@ export const api = {
       method: "POST",
       body: form,
       signal,
-    }, false)
+    })
   },
 
   async createVoiceBroadcast(data: {

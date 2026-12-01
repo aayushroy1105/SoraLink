@@ -1,4 +1,4 @@
-from flask import request
+from flask import current_app, request
 
 from soralink.catalog import load_intent_catalog
 from soralink.ai.interfaces import VoiceProcessingError
@@ -65,7 +65,7 @@ def register(app):
                 content_type or "application/octet-stream",
             )
 
-        audio_bytes = audio_file.read()
+        audio_bytes = audio_file.read(whisper.MAX_AUDIO_BYTES + 1)
 
         try:
             result = pipeline.process_voice_preview(audio_bytes, content_type)
@@ -125,6 +125,7 @@ def register(app):
             intent_id=intent_id,
             confidence=confidence,
             alternatives=alternatives,
+            ttl_seconds=current_app.config["VOICE_PREVIEW_TTL_SECONDS"],
         )
 
         return success({
@@ -159,10 +160,16 @@ def register(app):
         if not intent_id or not isinstance(intent_id, str):
             return failure("intent_id is required", 400, "BAD_REQUEST")
 
+        transcript = body.get("transcript")
+        if transcript is not None and not isinstance(transcript, str):
+            return failure("transcript must be a string", 400, "INVALID_NOTES")
+
         try:
-            created, was_created = voice_previews.confirm_preview(session, preview_id, intent_id)
+            created, was_created = voice_previews.confirm_preview(session, preview_id, intent_id, transcript)
         except voice_previews.PreviewError as exc:
             return failure(exc.message, exc.status, exc.code)
+        except requests_service.InvalidNotesError as exc:
+            return failure(str(exc), 400, "INVALID_NOTES")
         except requests_service.InvalidIntentError as exc:
             return failure(str(exc), 400, "INVALID_INTENT")
         except requests_service.IdempotencyConflictError as exc:

@@ -1,21 +1,63 @@
 # System architecture
 
-The passenger and crew screens share one React app. Vite serves both routes and proxies relative REST and Socket.IO paths to Flask. Passenger and crew sessions authenticate through Flask. The HTTP client sends role-specific tokens, and the socket uses the corresponding session token or cookie to join its server-assigned rooms.
+The [project overview](../../README.md#architecture) shows the overall system. Passenger and crew screens share one React app. Vite serves the UI and forwards API calls and Socket.IO polling to Flask.
+
+## Passenger requests and voice review
+
+```mermaid
+flowchart TD
+    Start["Authenticated passenger"] --> Visual["Card or typed request"]
+    Start --> Record["Record with MediaRecorder"]
+    Record --> Upload["POST /api/voice_request"]
+    Upload --> Whisper["Local Whisper transcribes audio"]
+    Whisper --> SetFit["Local SetFit scores intents and checks urgent cues"]
+    SetFit --> Preview["Store session-owned preview in SQLite"]
+    Preview --> Review["Review transcript and accept or choose intent"]
+    Review -->|"Edit transcript"| Choose["Choose an intent explicitly"]
+    Review -->|"Confirm"| Confirm["POST /api/voice_request/confirm"]
+    Choose -->|"Confirm"| Confirm
+    Visual --> Direct["POST /api/requests"]
+    Direct --> Commit["Create or deduplicate durable request"]
+    Confirm --> Commit
+    Commit --> Queue["Notify the crew queue after commit"]
+```
+
+The voice upload creates a preview. Explicit confirmation checks ownership and expiry and writes the request and preview consumption in one SQLite transaction. Rejecting the preview routes the passenger to manual input. SQLite WAL mode lets readers continue during request writes.
+
+## Crew announcements
+
+```mermaid
+flowchart TD
+    Crew["Authenticated crew browser"] --> Record["Record with MediaRecorder"]
+    Crew --> Preset["Select a preset card"]
+    Crew --> Draft["Edit announcement draft"]
+    Record --> Upload["POST /api/crew/pa/transcribe"]
+    Upload --> Whisper["Local Whisper"]
+    Whisper -->|"Transcript"| Draft
+    Whisper -->|"Failure"| Preserve["Keep current draft"]
+    Draft -->|"Broadcast reviewed text"| Custom["POST /api/crew/pa/voice_broadcast"]
+    Preset --> Standard["POST /api/crew/pa/broadcast"]
+    Custom --> Store["Persist active announcement in SQLite"]
+    Standard --> Store
+    Store --> Notify["Socket.IO updates passenger banner"]
+```
+
+Recording transcribes into the editable draft. Crew must broadcast the reviewed text. Devices with a matching on-device voice can read the banner aloud.
+
+## Offline cabin deployment
 
 ```mermaid
 flowchart LR
-    Passenger[Passenger screen] --> Vite[Vite origin]
-    Crew[Crew dashboard] --> Vite
-    Vite --> HTTP[Flask HTTP routes]
-    Vite <--> Live[Socket.IO]
-    HTTP --> Services[Application services]
-    HTTP --> Voice[Voice inference pipeline]
-    Services --> SQLite[(SQLite)]
-    HTTP --> Live
+    P["Passenger phone browser"] <-->|"Cabin Wi-Fi"| Vite
+    C["Crew browser on phone or MacBook"] <-->|"Cabin Wi-Fi or local interface"| Vite
+    subgraph Mac["MacBook cabin host"]
+        Vite["Vite HTTPS on LAN IP port 3000"]
+        Vite <-->|"Loopback HTTP port 5001"| Flask["Flask and Flask-SocketIO"]
+        Flask --> SQLite[("Local SQLite")]
+        Flask --> Models["Local Whisper and SetFit exports"]
+    end
 ```
 
-`backend/soralink/__init__.py` creates the Flask application, initializes SQLite and Socket.IO, and registers HTTP route groups. `routes/` validates HTTP input and translates service results. `auth/` handles credentials and sessions. `services/` owns requests, voice preview ownership and expiry, and announcement persistence. `database/` contains connection management, initialization, transactions, and schema. `realtime/` owns connection authentication, room assignment, and shared notifications.
+Flask assigns rooms after authenticating the session. The frontend uses HTTP long-polling for Socket.IO and fetches REST snapshots after reconnecting. Flask's direct HTML routes serve compatibility templates. Use the Vite origin for the React portals.
 
-SQLite runs in WAL mode. Request creation commits before broadcasting. The frontend recovers state through REST snapshots and reconnect events, with polling as a fallback. Flask continues to serve its existing compatibility templates on direct `/`, `/login`, `/passenger`, and `/crew` requests. Use Vite for the React UI.
-
-Read [database contract](DATABASE_CONTRACT.md), [API and events](../api/README.md), and [AI architecture](../ai/README.md). The master implementation plan, decisions, and test plan record prior design work. Use this page and [developer setup](../setup/README.md) for the current layout and commands.
+See the [database contract](DATABASE_CONTRACT.md), [API and events](../api/README.md), [AI runtime](../ai/README.md), and [network setup](../setup/NETWORK_SETUP.md). The [master plan](MASTER_IMPLEMENTATION_PLAN.md), [decisions](DECISIONS.md), and [test plan](TEST_PLAN.md) record design history.

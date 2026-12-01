@@ -388,14 +388,22 @@ end_announcement = end_broadcast
 
 def create_custom_broadcast(session: dict, body: dict) -> dict:
     """Persist a spoken announcement and keep its translations for sync."""
-    raw_text = (body.get("text_en") or body.get("body") or body.get("text") or "").strip()
+    _require_crew(session)
+    text = body.get("text_en", body.get("body", body.get("text")))
+    if not isinstance(text, str) or not text.strip():
+        raise InvalidBroadcastError("Announcement text is required")
+    text_en = text.strip()
     category = body.get("category", "CABIN_NOTICE")
-    text_en = raw_text if raw_text else "Special announcement from the flight crew. Please listen attentively."
-    title_en = (body.get("title_en") or body.get("title") or "").strip()
-    if not title_en:
-        title_en = "Safety Announcement" if category == "SAFETY" else "Cabin Voice Announcement"
+    title = body.get("title_en", body.get("title", ""))
+    if not isinstance(title, str) or not isinstance(category, str):
+        raise InvalidBroadcastError("Announcement title and category must be strings")
+    title_en = title.strip() or (
+        "Safety Announcement" if category == "SAFETY" else "Cabin Voice Announcement"
+    )
 
-    duration_seconds = int(body.get("duration_seconds") or 180)
+    duration_seconds = body.get("duration_seconds", 180)
+    if type(duration_seconds) is not int or not 1 <= duration_seconds <= MAX_TTL_SECONDS:
+        raise InvalidBroadcastError(f"duration_seconds must be between 1 and {MAX_TTL_SECONDS}")
 
     timestamp = now_ms()
     expires_at = timestamp + duration_seconds * 1000

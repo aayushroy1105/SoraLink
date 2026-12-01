@@ -156,8 +156,8 @@ def init_voice_model(force: bool = False) -> bool:
         _VOICE.load_error = None
 
         model_dir = _whisper_dir()
-        if not (model_dir / "model.bin").is_file():
-            _VOICE.load_error = "whisper weights not found"
+        if not all((model_dir / name).is_file() for name in ("model.bin", "tokenizer.json")):
+            _VOICE.load_error = "whisper weights or local tokenizer not found"
             return False
 
         try:

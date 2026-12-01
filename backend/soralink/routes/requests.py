@@ -94,8 +94,15 @@ def register(app):
         body = request.get_json(silent=True) or {}
         response_id = body.get("response_id") if isinstance(body, dict) else None
 
+        response_data = None
+        if response_id is not None:
+            if isinstance(response_id, str):
+                response_data = requests_service.load_crew_responses().get(response_id)
+            if response_data is None:
+                return failure("Unknown crew reply", 400, "INVALID_RESPONSE")
+
         try:
-            item = requests_service.acknowledge_request(session, request_id)
+            item = requests_service.acknowledge_request(session, request_id, response_id)
         except requests_service.RequestNotFoundError as exc:
             return failure(str(exc), 404, "NOT_FOUND")
         except requests_service.InvalidTransitionError as exc:
@@ -103,47 +110,31 @@ def register(app):
         except PermissionError as exc:
             return failure(str(exc), 403, "FORBIDDEN")
 
-        was_updated = item.get("was_updated", True)
-        if was_updated:
+        target_passenger_room = (
+            f"passenger:seat:{item['seat_label']}"
+            if item.get("seat_label")
+            else f"passenger:{item['session_id']}"
+        )
+        if item["was_updated"]:
+            payload = {
+                "request_id": item["id"],
+                "seat_label": item["seat_label"],
+                "status": "ACKNOWLEDGED",
+                "updated_at": item["updated_at_ms"],
+            }
+            socketio.emit("request_updated", payload, to="crew:dashboard")
+            socketio.emit("request_updated", payload, to=target_passenger_room)
+        if item["reply_updated"]:
             socketio.emit(
-                "request_updated",
+                "crew_reply",
                 {
                     "request_id": item["id"],
-                    "seat_label": item["seat_label"],
-                    "status": "ACKNOWLEDGED",
-                    "updated_at": item["updated_at_ms"],
-                },
-                to="crew:dashboard",
-            )
-            target_passenger_room = (
-                f"passenger:seat:{item['seat_label']}"
-                if item.get("seat_label")
-                else f"passenger:{item['session_id']}"
-            )
-            socketio.emit(
-                "request_updated",
-                {
-                    "request_id": item["id"],
-                    "seat_label": item["seat_label"],
-                    "status": "ACKNOWLEDGED",
-                    "updated_at": item["updated_at_ms"],
+                    "response_id": response_id,
+                    "labels": response_data.get("messages", {}),
+                    "created_at": item["updated_at_ms"],
                 },
                 to=target_passenger_room,
             )
-            if response_id:
-                crew_responses = requests_service.load_crew_responses()
-                response_data = crew_responses.get(response_id)
-                if response_data:
-                    socketio.emit(
-                        "crew_reply",
-                        {
-                            "request_id": item["id"],
-                            "response_id": response_id,
-                            "labels": response_data.get("messages", {}),
-                            "created_at": item["updated_at_ms"],
-                        },
-                        to=target_passenger_room,
-                    )
 
         return success({"request": item})
 

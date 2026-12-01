@@ -37,15 +37,10 @@ export const CrewLogin: React.FC<CrewLoginProps> = ({
       await api.loginCrew(trimmed)
       playCabinChime()
       onLoginSuccess()
-    } catch (err: any) {
-      console.warn("Backend crew auth failed:", err)
-      if (err.status === 401 || err.code === "INVALID_CREDENTIALS") {
-        setPinError(err.message || t.crew.pinError)
-      } else {
-        // Fallback for demo
-        playCabinChime()
-        onLoginSuccess()
-      }
+    } catch (error) {
+      setPinError(error instanceof TypeError
+        ? "Could not reach the cabin server. Check the local Wi-Fi and try again."
+        : error instanceof Error ? error.message : "Login failed. Try again.")
     } finally {
       setIsLoading(false)
     }
@@ -86,7 +81,7 @@ export const CrewLogin: React.FC<CrewLoginProps> = ({
                 }}
                 placeholder={t.crew.pinPlaceholder}
                 disabled={isLoading}
-                maxLength={8}
+                maxLength={64}
                 className="w-full px-4 min-h-12 rounded-xl border border-[#202124]/15 bg-[#FAF8F3]/50 text-base font-bold text-[#202124] placeholder:font-normal placeholder:text-[#80868B] focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-[#C8102E]/40 tracking-widest text-center"
               />
             </div>

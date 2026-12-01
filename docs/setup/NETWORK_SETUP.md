@@ -1,133 +1,100 @@
+# MacBook and phone over cabin Wi-Fi
 
-# SoraLink — Local Network Setup
+Use the MacBook as the cabin host. Connect passenger and crew devices to the same Wi-Fi network. The tested voice profile uses Python 3.13.18 at `backend/.venv-ai`, Flask on loopback port 5001, and Vite HTTPS on the Wi-Fi IP at port 3000. Install dependencies and [local model exports](../../models/README.md) first.
 
-## 1. Purpose
+## Use the current IP and certificate
 
-This guide explains how to run SoraLink on one host device and connect passenger and crew browsers over a local Wi-Fi network without requiring internet access during the demonstration.
+Run `ipconfig getifaddr en0` in a regular macOS terminal. If it prints no IP, check Wi-Fi or find the interface with `networksetup -listallhardwareports`. The server certificate must contain that address as an **IP SAN**. Check the certificate SAN and expiry from the clone root.
 
-Bind Vite with `SORALINK_VITE_HOST=0.0.0.0` for LAN testing and keep Flask behind the Vite proxy. See [developer setup](README.md) for launch commands.
+```bash
+openssl x509 -in frontend/.env-cabin-tls/server.pem -noout -dates -text |
+  grep -E 'notBefore|notAfter|IP Address'
+```
 
-## 2. Architecture
+Reuse a valid matching certificate. The trust store on each client needs the public test CA. On macOS, import the public CA in Keychain Access and set certificate trust for the test. On iOS, install the public CA profile under **Settings > General > VPN & Device Management** and enable full trust under **Settings > General > About > Certificate Trust Settings**. On Android, use the system CA installation settings. Open the HTTPS page without a certificate warning and grant microphone access when prompted. Managed devices may restrict CA installation.
 
-- One host runs Vite, Flask, and SQLite. Local Whisper and SetFit are optional.
-- Passenger devices access the passenger interface through their browsers.
-- The crew device accesses the crew interface through its browser.
-- REST and Socket.IO traffic stays on the local network.
-- All required Python packages, model weights, and browser assets must be available locally before internet access is disabled.
+### For a new test environment
 
-## 3. Host Preparation
+Use an existing test CA if available. To create a new dedicated CA for a fresh setup, run the following only in an empty TLS directory. Transfer only the public `SoraLink-Cabin-CA.cer` to client devices.
 
-Before the offline demonstration:
+```bash
+tls_dir="$PWD/frontend/.env-cabin-tls"
+mkdir -p "$tls_dir"
+(
+  umask 077
+  cd "$tls_dir" || exit
+  test ! -e ca.key && test ! -e ca.pem || exit 1
+  openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 365 \
+    -subj '/CN=SoraLink Cabin Test CA' \
+    -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
+    -addext 'keyUsage=critical,keyCertSign,cRLSign' \
+    -keyout ca.key -out ca.pem &&
+  openssl x509 -in ca.pem -outform DER -out SoraLink-Cabin-CA.cer
+)
+```
 
-1. Install the agreed Python version.
-2. Create and activate a virtual environment.
-3. Install the tested dependencies from `backend/requirements/base.txt`.
-4. Initialize SQLite using the documented setup procedure.
-5. Seed demo passenger invitations and configure a private crew PIN.
-6. If the demo uses local inference, restore the weights and verify optional dependencies in advance.
-7. Start Flask and Vite, then test the passenger and crew pages locally.
+### Issue the leaf certificate or replace it after an IP change
 
-Do not download packages or model weights during the offline demonstration.
+This signs a certificate for the current IP with the existing CA. It creates `server.key` only if it is missing. Use it on first setup, after an IP change, or before the leaf expires. Keep the CA and server private keys on the host.
 
-## 4. Local Network
+```bash
+lan_ip="$(ipconfig getifaddr en0)"
+tls_dir="$PWD/frontend/.env-cabin-tls"
+(
+  umask 077
+  test -n "$lan_ip" || exit 1
+  cd "$tls_dir" || exit
+  if [ ! -f server.key ]; then
+    openssl genrsa -out server.key 2048 || exit
+  fi
+  openssl req -new -key server.key -subj "/CN=$lan_ip" -out server.csr &&
+  printf 'subjectAltName=IP:%s\nextendedKeyUsage=serverAuth\nkeyUsage=digitalSignature,keyEncipherment\nbasicConstraints=CA:FALSE\n' "$lan_ip" > server.ext &&
+  openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key \
+    -CAcreateserial -days 30 -sha256 -extfile server.ext -out server.pem
+)
+```
 
-1. Connect the host, passenger device, and crew device to the same Wi-Fi network or host hotspot.
-2. Find the host's local IP address.
-3. Bind Vite to the intended network interface and leave Flask behind the proxy.
-4. Open the application from a second device using the host's local address and configured port.
-5. Verify that the passenger and crew interfaces load.
+If the existing CA stays trusted, renewal of the leaf needs no CA reinstall. Restart Vite with the new certificate. If the address changed, restart Flask with the matching origin and update bookmarks on the devices.
 
-Example address format:
+## Start in two terminals
 
-`http://HOST_LOCAL_IP:3000`
+Set `SORALINK_COOKIE_SECURE=1` and the private crew code in the root `.env`. Use a clone-specific absolute path if the project lives elsewhere. Check that each terminal prints the expected Wi-Fi IP before launch.
 
-Replace `HOST_LOCAL_IP` with the actual host address. This example is for initial network testing only.
+**Terminal 1 · Flask**
 
-## 5. HTTPS and Microphone Access
+```bash
+cd "$(git rev-parse --show-toplevel)" || exit
 
-Mobile browsers generally require a secure context for microphone access, with localhost treated specially.
+lan_ip="$(ipconfig getifaddr en0)"
 
-Before relying on voice recording over the local network:
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 SORALINK_DEBUG=0 \
+SORALINK_HOST=127.0.0.1 \
+SORALINK_PORT=5001 \
+SORALINK_CORS_ORIGINS="https://$lan_ip:3000" \
+backend/.venv-ai/bin/python backend/run.py
+```
 
-1. Configure a trusted HTTPS certificate for the local hostname.
-2. Install and trust the required certificate authority on the physical test devices, if necessary.
-3. Confirm microphone permission in each browser.
-4. Test the actual recording MIME type returned by the browser.
-5. Confirm the server can decode the recorded format.
+**Terminal 2 · Vite**
 
-If HTTPS or microphone permissions are unavailable, retain the visual and typed request workflows. Use a pre-recorded audio upload for controlled voice-pipeline testing when appropriate.
+```bash
+cd "$(git rev-parse --show-toplevel)" || exit
 
-Do not assume that visiting an HTTP address using a local IP automatically permits microphone access.
+lan_ip="$(ipconfig getifaddr en0)"
+tls_dir="$PWD/frontend/.env-cabin-tls"
 
-## 6. Offline Model Preparation
+SORALINK_VITE_HOST="$lan_ip" PORT=3000 \
+SORALINK_BACKEND_URL=http://127.0.0.1:5001 \
+SORALINK_VITE_TLS_CERT="$tls_dir/server.pem" \
+SORALINK_VITE_TLS_KEY="$tls_dir/server.key" \
+npm --prefix frontend run dev
+```
 
-Before disabling internet access:
+- Passenger · `https://LAN_IP:3000/`
+- Crew · `https://LAN_IP:3000/crew`
+- Proxy health · `https://LAN_IP:3000/api/health`
 
-1. Download the selected Whisper model.
-2. Download any required SetFit and sentence-transformer model weights.
-3. Confirm all dependencies are installed.
-4. Run a transcription test.
-5. Run an intent-classification test.
-6. Verify that the model code loads cached weights without attempting a network download.
+Use these HTTPS URLs on both the MacBook and phone. `http://127.0.0.1:3000` has a different scheme and host, and the Vite listener binds to the LAN IP. A phone's loopback address points to the phone itself. Socket.IO compares the browser's exact origin. The app accepts a single configured `SORALINK_CORS_ORIGINS` value, without a trailing slash. Comma-separated values and wildcard mode are rejected. An unset value uses Engine.IO's same-origin policy. The React client uses HTTP long-polling through Vite.
 
-Record the tested model versions and hardware used.
+## Check and stop
 
-## 7. Startup and Verification
-
-1. Activate the virtual environment.
-2. Start the application using the team's documented command.
-3. Confirm that the server is listening on the expected interface and port.
-4. Open the passenger page.
-5. Open the crew page on another device.
-6. Authenticate both roles.
-7. Submit a visual request and confirm that it appears in the crew queue.
-8. Acknowledge and complete the request.
-9. Refresh the passenger page and confirm that its state is recovered.
-10. Broadcast a PA card and verify persistence after refresh.
-
-## 8. WAN-Disconnected Test
-
-After preparing all dependencies and assets:
-
-1. Disable internet/WAN connectivity while keeping the local network active.
-2. Restart the application.
-3. Repeat the complete visual request workflow.
-4. Test crew notifications and state recovery.
-5. Test PA broadcast persistence.
-6. Test local AI only if all required model files and dependencies are available.
-
-Record actual results. Do not claim offline readiness until the workflow has been tested with WAN access disabled.
-
-## 9. Troubleshooting
-
-### A device cannot open the application
-- Confirm both devices are on the same local network.
-- Verify the host IP and port.
-- Check the server bind address and firewall rules.
-- Check that the host has not changed IP address.
-
-### The microphone does not work
-- Verify HTTPS and certificate trust.
-- Check browser microphone permissions.
-- Inspect the browser-supported recording MIME type.
-- Use the visual or typed fallback if recording remains unavailable.
-
-### Socket.IO notifications do not arrive
-- Confirm that the device can reach the host.
-- Check authentication and room assignment.
-- Inspect server and browser logs.
-- Confirm REST state recovery works after reconnecting.
-
-### Voice inference fails offline
-- Confirm that model weights exist locally.
-- Check installed audio-decoding dependencies.
-- Verify that the selected runtime supports the host hardware.
-- Ensure the application does not attempt to download missing model files.
-
-## 10. Demo Safety
-
-Use only synthetic passenger data and demo credentials.
-
-Do not commit secrets, local session databases, raw audio recordings, or downloaded model weights to the GitHub repository.
-
-The hackathon prototype is not certified airline software and must not be deployed on a real aircraft without the necessary engineering, security, accessibility, network, and airline approvals.
+Check that devices can reach one another, the macOS firewall allows Vite to accept connections, and the ports are free. Follow the [cabin Wi-Fi checklist](../offline-cabin-test.md) to test with the WAN disconnected. Stop Vite with Ctrl-C, then stop Flask with Ctrl-C. Remove a dedicated test CA from client devices when it is no longer needed.

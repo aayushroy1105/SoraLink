@@ -438,6 +438,16 @@ def test_unreliable_outcome(fake_classifier):
     assert result["transcript"] == "purple elephant dancing on the runway"
 
 
+def test_whisper_export_without_tokenizer_fails_before_model_load(monkeypatch, tmp_path):
+    monkeypatch.setattr(voice, "_whisper_dir", lambda: tmp_path)
+    monkeypatch.setattr(voice._VOICE, "model", None)
+    monkeypatch.setattr(voice._VOICE, "load_error", None)
+    (tmp_path / "model.bin").touch()
+
+    assert voice.init_voice_model() is False
+    assert voice._VOICE.load_error == "whisper weights or local tokenizer not found"
+
+
 def test_confident_model_on_gibberish_is_unreliable(fake_classifier):
     # A closed-set head happily labels nonsense; the vocabulary gate must catch it.
     fake_classifier({"headphone_request": 0.97, "seat_issue": 0.01})
@@ -462,6 +472,26 @@ def test_urgent_keyword_forces_choice_even_with_confident_routine(fake_classifie
     assert result["requires_choice"] is True
     assert result["suggested_intent"] is None
     assert "medical_help" in [c["intent_id"] for c in result["candidates"]]
+
+
+@pytest.mark.parametrize("transcript", [
+    "I cannot breathe properly",
+    "mera haath se khoon aa raha hai",
+    "My baby cannot breathe",
+])
+def test_medical_cue_takes_precedence_over_baby_care_score(fake_classifier, transcript):
+    fake_classifier({"baby_care": 0.92, "medical_help": 0.07})
+    result = classifier.classify_text(transcript)
+    assert result["outcome"] == "REQUIRES_CHOICE"
+    assert result["suggested_intent"] is None
+    assert result["candidates"][0]["intent_id"] == "medical_help"
+
+
+def test_routine_baby_care_remains_a_suggestion(fake_classifier):
+    fake_classifier({"baby_care": 0.99, "medical_help": 0.001})
+    result = classifier.classify_text("Could I get a diaper for my baby?")
+    assert result["outcome"] == "SUGGESTED"
+    assert result["suggested_intent"]["intent_id"] == "baby_care"
 
 
 def test_urgent_preserved_when_overall_result_would_be_unreliable(fake_classifier):

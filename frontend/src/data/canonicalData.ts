@@ -2,6 +2,7 @@
 // Contracts: docs/INTENT_CATALOG.md, docs/API_CONTRACT.md, Part 7, Part 13, Part 14
 
 import { PACard, CrewResponse, IntentMetadata, RequestCategory, Language, Priority } from "../types"
+import crewResponses from "../../../data/catalog/crew_responses.json"
 
 // Approved Public Announcement cards (Master Implementation Plan Section 14.1)
 export const APPROVED_PA_CARDS: PACard[] = [
@@ -180,73 +181,26 @@ export const APPROVED_PA_CARDS: PACard[] = [
 ]
 
 // Approved Predefined Crew Responses (Master Implementation Plan Section 13.3 & 9.10)
-export const APPROVED_CREW_RESPONSES: CrewResponse[] = [
-  {
-    reply_id: "reply_water_coming",
-    label_en: "Water is on the way",
-    label_ja: "お水をお持ちします",
-    label_zh: "即刻送上飲用水",
-    label_hi: "पानी लाया जा रहा है",
-    label_ta: "தண்ணீர் கொண்டு வரப்படுகிறது",
-    label_mr: "पाणी आणले जात आहे",
-    text_en: "Water is on the way to your seat. Please remain seated.",
-    text_ja: "お水をお持ちいたします。座席でお掛けになってお待ちください。",
-    text_zh: "飲用水即刻為您送達，請於座位稍候。",
-    text_hi: "पानी आपकी सीट पर लाया जा रहा है। कृपया अपनी सीट पर ही बैठें।",
-    text_ta: "உங்கள் இருக்கைக்குத் தண்ணீர் கொண்டு வரப்படுகிறது. தயவுசெய்து அமர்ந்திருக்கவும்.",
-    text_mr: "आपल्या जागेवर पाणी आणले जात आहे. कृपया बसून राहा.",
-  },
-  {
-    reply_id: "reply_on_the_way",
-    label_en: "Attendant on the way",
-    label_ja: "乗務員が伺います",
-    label_zh: "空服員前往中",
-    label_hi: "क्रू सदस्य आ रहे हैं",
-    label_ta: "பணிப்பாளர் வருகிறார்",
-    label_mr: "कर्मचारी येत आहेत",
-    text_en: "A cabin attendant is on the way to your seat to assist you.",
-    text_ja: "客室乗務員がお席へ伺い、対応いたします。",
-    text_zh: "客艙乘務員正前往您的座位為您提供協助。",
-    text_hi: "आपकी सहायता के लिए एक केबिन क्रू सदस्य आपकी सीट पर आ रहे हैं।",
-    text_ta: "உங்களுக்கு உதவ ஒரு கேபின் பணிப்பாளர் உங்கள் இருக்கைக்கு வருகிறார்.",
-    text_mr: "आपल्या मदतीसाठी एक केबिन कर्मचारी आपल्या जागेवर येत आहेत.",
-  },
-  {
-    reply_id: "reply_shortly",
-    label_en: "Assisting shortly",
-    label_ja: "まもなく対応します",
-    label_zh: "稍後即刻處理",
-    label_hi: "शीघ्र ही सहायता करेंगे",
-    label_ta: "விரைவில் உதவப்படும்",
-    label_mr: "लवकरच मदत केली जाईल",
-    text_en:
-      "Thank you for waiting. We are preparing your request and will assist you shortly.",
-    text_ja: "少々お待ちください。準備が整い次第すぐに対応いたします。",
-    text_zh: "感謝您的耐心等候，我們正在準備並將盡速為您處理。",
-    text_hi:
-      "प्रतीक्षा के लिए धन्यवाद। हम आपकी तैयारी कर रहे हैं और जल्द ही आपकी सहायता करेंगे।",
-    text_ta: "காத்திருந்ததற்கு நன்றி. நாங்கள் தயார் செய்து விரைவில் உங்களுக்கு உதவுவோம்.",
-    text_mr: "थांबल्याबद्दल धन्यवाद. आम्ही तयारी करत असून लवकरच आपली मदत करू.",
-  },
-  {
-    reply_id: "reply_assist_coming",
-    label_en: "Urgent assistance coming",
-    label_ja: "担当乗務員が急行します",
-    label_zh: "專人立即前往協助",
-    label_hi: "अत्यावश्यक सहायता आ रही है",
-    label_ta: "அவசர உதவி வருகிறது",
-    label_mr: "तातडीची मदत येत आहे",
-    text_en:
-      "Accessibility assistance acknowledged. A crew member is proceeding to your seat now.",
-    text_ja:
-      "サポートのご要請を確認いたしました。担当乗務員がただちにお席へ向かいます。",
-    text_zh: "已收到您的協助需求，機組人員正立即前往您的座位。",
-    text_hi: "सुलभता सहायता अनुरोध प्राप्त हुआ। एक क्रू सदस्य तुरंत आपकी सीट पर आ रहे हैं।",
-    text_ta:
-      "உதவி கோரிக்கை ஏற்கப்பட்டது. ஒரு குழு உறுப்பினர் இப்போது உங்கள் இருக்கைக்கு வருகிறார்.",
-    text_mr: "सुलभता साहाय्य विनंती मान्य केली. एक कर्मचारी आता आपल्या जागेवर येत आहेत.",
-  },
-]
+const replyIds = ["reply_water_coming", "reply_on_the_way", "reply_shortly", "reply_assist_coming"] as const
+
+export const APPROVED_CREW_RESPONSES: CrewResponse[] = replyIds.map((reply_id) => {
+  const { labels, messages } = crewResponses.responses[reply_id]
+  return {
+    reply_id,
+    label_en: labels.en,
+    label_ja: labels.ja,
+    label_zh: labels.zh,
+    label_hi: labels.hi,
+    label_ta: labels.ta,
+    label_mr: labels.mr,
+    text_en: messages.en,
+    text_ja: messages.ja,
+    text_zh: messages.zh,
+    text_hi: messages.hi,
+    text_ta: messages.ta,
+    text_mr: messages.mr,
+  }
+})
 
 // The 4 Canonical Visual Request Cards allowed on Passenger Homepage (Section 13.1 Screen B)
 export const CANONICAL_VISUAL_CATEGORIES: RequestCategory[] = [

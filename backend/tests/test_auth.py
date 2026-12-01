@@ -174,7 +174,7 @@ def test_auth_03_invalid_crew_credentials(client: FlaskClient, monkeypatch: pyte
     monkeypatch.delenv("SORALINK_CREW_PASSWORD", raising=False)
     res_unconfigured = client.post(
         "/api/auth/crew",
-        json={"username": "crew_demo", "password": CREW_TEST_PASSWORD},
+        json={"username": "crew_demo", "password": "history-demo-placeholder"},
     )
     assert res_unconfigured.status_code == 401
     assert res_unconfigured.json["ok"] is False

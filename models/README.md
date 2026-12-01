@@ -1,19 +1,36 @@
-# Local model restoration
+# Install and verify local models
 
-SoraLink can run without these files. Restore trusted exported model directories before trying local voice inference. The server loads models lazily and uses local files only.
+Use the [Python 3.13.18 AI environment](../README.md#install). Provision weights before disconnecting the host from the internet. Keep the full exports private and outside Git.
 
-- `whisper/` needs a complete faster-whisper CTranslate2 export, including `model.bin`, `config.json`, `tokenizer.json`, and vocabulary/preprocessor files supplied with the export.
-- `setfit/` needs the full trained SetFit export, including the sentence-transformer encoder, tokenizer and configuration files, weights, and the trained `model_head.pkl`. Restore the exported `intent_labels.json` manifest when available. The model head must match the 15 canonical intent IDs in `data/catalog/intents.json`. Use only a trusted SetFit export because its model head is a pickle.
+| Directory | Required export |
+| --- | --- |
+| `models/whisper/` | Faster-Whisper Small CTranslate2 export with `model.bin`, `config.json`, `tokenizer.json`, and the accompanying vocabulary and preprocessing files. |
+| `models/setfit/` | The trained SoraLink SetFit export with sentence encoder, tokenizer, configuration, weights, and `model_head.pkl`. Preserve the `intent_labels.json` manifest if supplied with the export. |
 
-Override the directories with `SORALINK_WHISPER_DIR` and `SORALINK_CLASSIFIER_DIR`. The previous classifier folder name was `setfit_intent_classifier`. Point the environment variable to it or copy its complete verified contents to `setfit/`.
+Restore the directories from a trusted copy. A fresh checkout includes the catalog and training code. Access to the original trained export is required to reproduce the same predictions. The SetFit head loads a pickle, so use only a trusted artifact. The head must expose the 15 IDs in [the canonical catalog](../data/catalog/intents.json).
 
-Choose a Python and platform combination that provides wheels for the optional AI dependencies. Install `backend/requirements/ai-inference.txt` in an isolated environment for inference. Install `ai-training.txt` only for training or evaluation. Current model-free operation was verified with Python 3.14.10. The optional stack and real inference have their own compatibility and hardware requirements.
+For a fresh Whisper installation, obtain the `Systran/faster-whisper-small` CTranslate2 snapshot while connected. Download only into a fresh model directory. Training a new SetFit export is a separate workflow documented by `scripts/models/train_classifier.py --help`; the generic encoder alone cannot classify SoraLink intents. Use `SORALINK_WHISPER_DIR` and `SORALINK_CLASSIFIER_DIR` to select another complete export without copying it.
 
-From the project root, use the backend virtual environment to run the readiness probe:
+## Offline verification
 
-```sh
-cd backend
-.venv/bin/python -c 'from soralink.ai.pipelines.voice import init_ai_models; print(init_ai_models())'
+Run from the project root. The probe reads model path overrides from the shell and returns readiness for both adapters.
+
+```bash
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONPATH=backend \
+  backend/.venv-ai/bin/python - <<'PY'
+from soralink.ai.pipelines.voice import init_ai_models
+from soralink.ai.classification.setfit import classify_text
+
+status = init_ai_models()
+print(status)
+assert all(value == "READY" for value in status.values()), status
+medical = classify_text("My baby cannot breathe")
+assert medical["outcome"] == "REQUIRES_CHOICE"
+assert medical["candidates"][0]["intent_id"] == "medical_help"
+print(classify_text("Could I have some warm water, please?"))
+PY
 ```
 
-Set model path overrides in the shell when using the probe directly. Expect `UNAVAILABLE` for missing or failed exports. The scripts in `scripts/models/` can download a compatible Whisper export or training encoder, train the classifier, and evaluate the pipeline when the optional environment is ready. Use `--help` to see each script’s parameters.
+An `UNAVAILABLE` result indicates missing files or a load failure. Check the full directory contents, `pip check`, and the hardware's available runtime. Use the [browser checklist](../docs/offline-cabin-test.md) to verify actual recorded audio and the crew announcement path.
+
+The verified MacBook inference environment uses PyTorch 2.10.0, Faster-Whisper 1.2.1, CTranslate2 4.8.3, PyAV 18.1.1, SetFit 1.2.0, sentence-transformers 6.2.0, Transformers 5.20.2, scikit-learn 1.9.1, and NumPy 2.5.4. The exported classifier depends on a compatible scikit-learn runtime. Restore the verified versions if a newer install fails to load the head.

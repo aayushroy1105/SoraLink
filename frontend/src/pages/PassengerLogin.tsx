@@ -52,16 +52,10 @@ export const PassengerLogin: React.FC<PassengerLoginProps> = ({
       const res = await api.loginPassenger(seatTrimmed, inviteTrimmed)
       playCabinChime()
       onLoginSuccess(res.seat_label || seatTrimmed)
-    } catch (err: any) {
-      console.warn("Backend auth failed, falling back to local session:", err)
-      // If server unreachable or error returned, show helpful message
-      if (err.status === 401 || err.code === "INVALID_CREDENTIALS") {
-        setInviteError(err.message || "Invalid seat or invite code")
-      } else {
-        // Fallback for offline demo mode
-        playCabinChime()
-        onLoginSuccess(seatTrimmed)
-      }
+    } catch (error) {
+      setInviteError(error instanceof TypeError
+        ? "Could not reach the cabin server. Check the local Wi-Fi and try again."
+        : error instanceof Error ? error.message : "Login failed. Try again.")
     } finally {
       setIsLoading(false)
     }

@@ -8,7 +8,7 @@ import {
   CrewResponse,
 } from "./types"
 import { translations } from "./utils/translations"
-import { APPROVED_PA_CARDS, INTENT_CATALOG, getIntentDisplay } from "./data/canonicalData"
+import { INTENT_CATALOG, getIntentDisplay } from "./data/canonicalData"
 import { Header } from "./components/Header"
 import { PassengerLogin } from "./pages/PassengerLogin"
 import { CrewLogin } from "./pages/CrewLogin"
@@ -195,7 +195,6 @@ export default function App() {
   )
 
   useLiveSession({
-    passengerSeat,
     setPassengerSeat,
     setCurrentScreen,
     setIsCrewAuthenticated,
@@ -308,6 +307,8 @@ export default function App() {
     }
   }, [activeBroadcast])
 
+  const [requestError, setRequestError] = useState("")
+
   // Passenger Request Creation: strictly sets PENDING status and sends to backend
   const handleCreateRequest = async (data: {
     category: RequestCategory
@@ -315,6 +316,7 @@ export default function App() {
     notes: string
     attributes?: Record<string, string>
   }) => {
+    setRequestError("")
     const display = getIntentDisplay(data.category, currentLanguage)
     const intentMeta = INTENT_CATALOG[data.category]
     const tempId = `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
@@ -355,19 +357,9 @@ export default function App() {
 
     try {
       await submit()
-    } catch (err: any) {
-      console.warn("Backend createRequest warning, attempting auto-auth retry:", err)
-      if (err.status === 401 || err.code === "UNAUTHENTICATED") {
-        try {
-          const seat = passengerSeat || "18A"
-          const demoCode = seat === "18A" ? "0000" : (seat === "12A" ? "DEMO-12A" : "DEMO-32D")
-          const loginRes = await api.loginPassenger(seat, demoCode)
-          socketService.reconnect(loginRes.token)
-          await submit()
-        } catch (retryErr) {
-          console.error("Retry failed:", retryErr)
-        }
-      }
+    } catch (error) {
+      setRequests((prev) => prev.filter((request) => request.id !== tempId))
+      setRequestError(error instanceof Error ? error.message : "Could not send the request.")
     }
   }
 
@@ -382,207 +374,53 @@ export default function App() {
     )
   }
 
-  // Section 7.5 & 9.9: Crew Acknowledge (PENDING -> ACKNOWLEDGED)
-  const handleAcknowledgeRequest = async (id: string) => {
-    setRequests((prev) =>
-      prev.map((r) =>
-        r.id === id && r.status === "PENDING"
-          ? { ...r, status: "ACKNOWLEDGED" as const, updated_at_ms: Date.now() }
-          : r,
-      ),
-    )
-
+  const updateCrewRequest = async (operation: Promise<{ request: unknown }>) => {
+    setRequestError("")
     try {
-      await api.acknowledgeRequest(id)
-    } catch (err: any) {
-      console.warn("Backend acknowledge warning, retrying with crew auto-auth:", err)
-      try {
-        await api.loginCrew("history-demo-placeholder")
-        await api.acknowledgeRequest(id)
-      } catch (retryErr) {
-        console.error("Retry acknowledge failed:", retryErr)
-      }
+      const { request } = await operation
+      const updated = mapBackendRequest(request)
+      setRequests((previous) => previous.map((item) => item.id === updated.id ? updated : item))
+    } catch (error) {
+      setRequestError(error instanceof Error ? error.message : "Could not update the request.")
     }
   }
 
-  // Section 7.5 & 9.9: Crew Complete (ACKNOWLEDGED -> COMPLETED)
-  const handleCompleteRequest = async (id: string) => {
-    setRequests((prev) =>
-      prev.map((r) =>
-        r.id === id && (r.status === "ACKNOWLEDGED" || r.status === "PENDING")
-          ? { ...r, status: "COMPLETED" as const, updated_at_ms: Date.now() }
-          : r,
-      ),
-    )
+  const handleAcknowledgeRequest = (id: string) => updateCrewRequest(api.acknowledgeRequest(id))
+  const handleCompleteRequest = (id: string) => updateCrewRequest(api.completeRequest(id))
+  const handleSendReplyToRequest = (id: string, reply: CrewResponse) =>
+    updateCrewRequest(api.acknowledgeRequest(id, reply.reply_id))
 
+  const startBroadcast = async (operation: Promise<{ broadcast: unknown }>) => {
+    setRequestError("")
     try {
-      await api.completeRequest(id)
-    } catch (err: any) {
-      console.warn("Backend complete warning, retrying with crew auto-auth:", err)
-      try {
-        await api.loginCrew("history-demo-placeholder")
-        await api.completeRequest(id)
-      } catch (retryErr) {
-        console.error("Retry complete failed:", retryErr)
-      }
+      const { broadcast } = await operation
+      setActiveBroadcast(mapBackendBroadcast(broadcast))
+    } catch (error) {
+      setRequestError(error instanceof Error ? error.message : "Could not broadcast the announcement.")
     }
   }
 
-  // Section 9.10: Crew Reply (attaches reply text without implicitly altering status)
-  const handleSendReplyToRequest = async (id: string, reply: CrewResponse) => {
-    setRequests((prev) =>
-      prev.map((r) =>
-        r.id === id
-          ? {
-              ...r,
-              crew_reply_id: reply.reply_id,
-              crew_reply_text_en: reply.text_en,
-              crew_reply_text_ja: reply.text_ja,
-              updated_at_ms: Date.now(),
-            }
-          : r,
-      ),
-    )
+  const handleStartBroadcast = (cardId: string, durationSeconds: number) =>
+    startBroadcast(api.createBroadcast(cardId, durationSeconds))
 
-    try {
-      await api.acknowledgeRequest(id, reply.reply_id)
-    } catch (err: any) {
-      console.warn("Backend reply warning, retrying with crew auto-auth:", err)
-      try {
-        await api.loginCrew("history-demo-placeholder")
-        await api.acknowledgeRequest(id, reply.reply_id)
-      } catch (retryErr) {
-        console.error("Retry reply failed:", retryErr)
-      }
-    }
-  }
+  const handleStartCustomBroadcast = (draft: Parameters<typeof api.createVoiceBroadcast>[0]) =>
+    startBroadcast(api.createVoiceBroadcast(draft))
 
-  // Section 14.2: Crew PA Announcement Activation
-  const handleStartBroadcast = async (cardId: string, durationSeconds: number) => {
-    const card = APPROVED_PA_CARDS.find((c) => c.pa_card_id === cardId)
-    if (!card) return
-
-    const now = Date.now()
-    const broadcast: PABroadcast = {
-      broadcast_id: `pa_${now.toString(36)}`,
-      pa_card_id: card.pa_card_id,
-      category: card.category,
-      title_en: card.title_en,
-      title_ja: card.title_ja,
-      title_zh: card.title_zh,
-      title_hi: card.title_hi,
-      title_ta: card.title_ta,
-      title_mr: card.title_mr,
-      text_en: card.text_en,
-      text_ja: card.text_ja,
-      text_zh: card.text_zh,
-      text_hi: card.text_hi,
-      text_ta: card.text_ta,
-      text_mr: card.text_mr,
-      created_at_ms: now,
-      expires_at_ms: now + durationSeconds * 1000,
-      active_status: "ACTIVE",
-    }
-    setActiveBroadcast(broadcast)
-
-    try {
-      const res = await api.createBroadcast(cardId, durationSeconds)
-      if (res.broadcast) {
-        setActiveBroadcast(mapBackendBroadcast(res.broadcast))
-      }
-    } catch (err: any) {
-      console.warn("Backend broadcast warning, retrying with crew auto-auth:", err)
-      try {
-        await api.loginCrew("history-demo-placeholder")
-        const retryRes = await api.createBroadcast(cardId, durationSeconds)
-        if (retryRes.broadcast) {
-          setActiveBroadcast(mapBackendBroadcast(retryRes.broadcast))
-        }
-      } catch (retryErr) {
-        console.error("Retry broadcast failed:", retryErr)
-      }
-    }
-  }
-
-  // Crew Custom Voice / Spoken Announcement Activation
-  const handleStartCustomBroadcast = async (data: {
-    title_en?: string
-    text_en: string
-    title_ja?: string
-    text_ja?: string
-    title_zh?: string
-    text_zh?: string
-    title_hi?: string
-    text_hi?: string
-    title_ta?: string
-    text_ta?: string
-    title_mr?: string
-    text_mr?: string
-    category?: string
-    duration_seconds?: number
-  }) => {
-    const now = Date.now()
-    const duration = data.duration_seconds || 180
-    const localBroadcast: PABroadcast = {
-      broadcast_id: `pa_voice_${now.toString(36)}`,
-      pa_card_id: "custom_announcement",
-      category: (data.category as any) || "CABIN_NOTICE",
-      title_en: data.title_en || "Cabin Announcement",
-      title_ja: data.title_ja || "",
-      title_zh: data.title_zh || "",
-      title_hi: data.title_hi || "",
-      title_ta: data.title_ta || "",
-      title_mr: data.title_mr || "",
-      text_en: data.text_en,
-      text_ja: data.text_ja || "",
-      text_zh: data.text_zh || "",
-      text_hi: data.text_hi || "",
-      text_ta: data.text_ta || "",
-      text_mr: data.text_mr || "",
-      created_at_ms: now,
-      expires_at_ms: now + duration * 1000,
-      active_status: "ACTIVE",
-    }
-    setActiveBroadcast(localBroadcast)
-
-    try {
-      const res = await api.createVoiceBroadcast(data)
-      const bCast = (res as any)?.broadcast || res
-      if (bCast) {
-        setActiveBroadcast(mapBackendBroadcast(bCast))
-      }
-    } catch (err: any) {
-      console.warn("Backend voice broadcast warning, retrying with crew auto-auth:", err)
-      try {
-        await api.loginCrew("history-demo-placeholder")
-        const retryRes = await api.createVoiceBroadcast(data)
-        const retryBCast = (retryRes as any)?.broadcast || retryRes
-        if (retryBCast) {
-          setActiveBroadcast(mapBackendBroadcast(retryBCast))
-        }
-      } catch (retryErr) {
-        console.error("Retry voice broadcast failed:", retryErr)
-      }
-    }
-  }
-
-  // Section 14.3: Crew PA Announcement Ending
   const handleEndBroadcast = useCallback(async () => {
-    const currentId = activeBroadcast?.broadcast_id
-    setActiveBroadcast(null)
-
-    if (currentId) {
-      try {
-        await api.endBroadcast(currentId)
-      } catch (err) {
-        console.warn("Backend end broadcast warning:", err)
-      }
+    if (!activeBroadcast) return
+    try {
+      await api.endBroadcast(activeBroadcast.broadcast_id)
+      setActiveBroadcast((previous) =>
+        previous?.broadcast_id === activeBroadcast.broadcast_id ? null : previous
+      )
+    } catch (error) {
+      setRequestError(error instanceof Error ? error.message : "Could not end the announcement.")
     }
   }, [activeBroadcast])
 
   // Passenger requests isolation: only show current seat's requests to passenger
   const myRequests = requests.filter(
-    (r) => !passengerSeat || r.seat_label === passengerSeat
+    (r) => r.seat_label === passengerSeat
   )
 
   // Active counts for the 4 canonical visual cards for this passenger
@@ -601,6 +439,8 @@ export default function App() {
         currentScreen={currentScreen}
         onLogoutCrew={() => {
           setIsCrewAuthenticated(false)
+          setRequestError("")
+          socketService.disconnect()
           api.logout("crew").catch(() => {})
           try {
             sessionStorage.removeItem("soralink_crew_auth")
@@ -616,7 +456,9 @@ export default function App() {
         }}
         onLogoutPassenger={() => {
           setPassengerSeat("")
+          setRequestError("")
           setRequests([])
+          socketService.disconnect()
           api.logout("passenger").catch(() => {})
           try {
             localStorage.removeItem("soralink_passenger_seat")
@@ -639,6 +481,10 @@ export default function App() {
       )}
 
       {/* Screen Routing */}
+      {requestError && (
+        <p role="alert" className="px-4 py-2 text-sm text-red-800">{requestError}</p>
+      )}
+
       {currentScreen === "passenger-login" ? (
         <PassengerLogin
           currentLanguage={currentLanguage}
@@ -698,6 +544,9 @@ export default function App() {
           myRequests={myRequests}
           handleCancelRequest={handleCancelRequest}
           handleCreateRequest={handleCreateRequest}
+          onVoiceConfirmed={(request) => setRequests((previous) => [
+            request, ...previous.filter((item) => item.id !== request.id),
+          ])}
         />
       )}
     </div>

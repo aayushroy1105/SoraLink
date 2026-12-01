@@ -162,9 +162,10 @@ def authenticate_crew(
     configured_code = (
         os.environ.get("SORALINK_CREW_CODE")
         or os.environ.get("SORALINK_CREW_PASSWORD")
-        or "history-demo-placeholder"
     )
 
+    if not configured_code:
+        raise AuthenticationError("Invalid crew credentials")
     if password is None:
         # Legacy single-argument call where the first parameter is the crew access code
         crew_code = username_or_code

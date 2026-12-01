@@ -1,4 +1,4 @@
-import { useEffect, useRef, type Dispatch, type SetStateAction } from "react"
+import { useEffect, type Dispatch, type SetStateAction } from "react"
 import { api } from "../services/api"
 import { socketService } from "../services/socket"
 import { mapBackendBroadcast, mapBackendRequest } from "../services/payloads"
@@ -7,7 +7,6 @@ import { playCabinChime } from "../utils/audio"
 import { isCrewRoute } from "../utils/routes"
 
 type LiveSessionState = {
-  passengerSeat: string
   setPassengerSeat: Dispatch<SetStateAction<string>>
   setCurrentScreen: Dispatch<SetStateAction<AppScreen>>
   setIsCrewAuthenticated: Dispatch<SetStateAction<boolean>>
@@ -16,15 +15,12 @@ type LiveSessionState = {
 }
 
 export function useLiveSession({
-  passengerSeat,
   setPassengerSeat,
   setCurrentScreen,
   setIsCrewAuthenticated,
   setRequests,
   setActiveBroadcast,
 }: LiveSessionState) {
-  const initialPassengerSeat = useRef(passengerSeat).current
-
   // Socket.IO real-time connection and initial server snapshot recovery
   useEffect(() => {
     socketService.connect()
@@ -80,22 +76,10 @@ export function useLiveSession({
             .catch(() => {})
         }
       })
-      .catch(() => {
-        // Backend session not yet active, auto-connect demo seat if saved
-        const savedSeat = localStorage.getItem("soralink_passenger_seat") || initialPassengerSeat
-        if (savedSeat && !isCrewRoute()) {
-          const demoCode = savedSeat === "18A" ? "0000" : (savedSeat === "12A" ? "DEMO-12A" : "DEMO-32D")
-          api.loginPassenger(savedSeat, demoCode)
-            .then((res) => {
-              socketService.reconnect(res.token)
-              api.getPassengerState()
-                .then((state) => {
-                  if (state.requests) setRequests(state.requests.map(mapBackendRequest))
-                })
-                .catch(() => {})
-            })
-            .catch(() => {})
-        }
+      .catch((error) => {
+        if (error.status !== 401 && error.status !== 403) return
+        if (isCrewRoute()) setIsCrewAuthenticated(false)
+        setCurrentScreen(isCrewRoute() ? "crew-login" : "passenger-login")
       })
 
     // Real-time server broadcast listeners
@@ -188,6 +172,11 @@ export function useLiveSession({
             if (res.requests) setRequests(res.requests.map(mapBackendRequest))
           })
           .catch(() => {})
+        api.getCrewBroadcasts()
+          .then(({ broadcasts }) => setActiveBroadcast(
+            broadcasts[0] ? mapBackendBroadcast(broadcasts[0]) : null
+          ))
+          .catch(() => {})
       } else {
         api.getPassengerState()
           .then((state) => {
@@ -212,5 +201,5 @@ export function useLiveSession({
       unsubPAEnded()
       unsubResync()
     }
-  }, [initialPassengerSeat, setPassengerSeat, setCurrentScreen, setIsCrewAuthenticated, setRequests, setActiveBroadcast])
+  }, [setPassengerSeat, setCurrentScreen, setIsCrewAuthenticated, setRequests, setActiveBroadcast])
 }

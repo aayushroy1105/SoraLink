@@ -198,24 +198,29 @@ Requirements:
 - Accept supported browser formats, including `audio/webm` and `audio/mp4`, if the installed decoder supports them.
 - Run local Whisper transcription and then local bounded intent classification.
 - Return the transcript and proposed intent together so the passenger only needs one confirmation.
-- Keep AI inference off the main request-handling path when necessary by using a worker or background executor.
+- Bound local inference using the shared inference slot. The endpoint returns the preview after inference completes.
 - Store the preview for 30 minutes; enforce expiry server-side.
 - Delete temporary audio files after inference, including on failure.
 - If speech processing fails, preserve the visual-card and typed-request workflows.
 - Never generate free-form safety announcements or crew responses with AI.
 
+### `POST /api/crew/pa/transcribe`
+
+Crew-only endpoint. Send the recording as multipart form field `audio`. The server decodes the clip and runs local Whisper. A successful response contains `data.transcript`. This endpoint returns text for review. Broadcast the reviewed draft separately via `POST /api/crew/pa/voice_broadcast`.
+
 ## 5. Confirm a Voice Preview
 
 ### `POST /api/voice_request/confirm`
 
-Passenger-only endpoint.
+Passenger-only endpoint. The optional edited `transcript` must be nonblank and at most 2,000 characters after trimming. If omitted, the stored transcript is used. A newly created request stores it as the note. An idempotent retry or active-request deduplication returns the existing request.
 
 Request:
 
 ```json
 {
   "preview_id": "server-generated-preview-id",
-  "intent_id": "water_request"
+  "intent_id": "water_request",
+  "transcript": "Warm water, please."
 }
 ```
 
@@ -237,7 +242,7 @@ Success:
 Requirements:
 - Verify that the preview belongs to the authenticated session.
 - Reject expired or already-invalid previews.
-- Validate the selected intent against `data/intents.json`.
+- Validate the selected intent against `data/catalog/intents.json`.
 - Permit selection of a valid visual recovery candidate.
 - Create or merge the request transactionally.
 - Apply deduplication to prevent repeated active requests for the same seat and intent.
@@ -334,11 +339,11 @@ Request:
 
 ```json
 {
-  "response_id": "on_my_way"
+  "response_id": "reply_on_the_way"
 }
 ```
 
-Success changes the request from `PENDING` to `ACKNOWLEDGED` and records the event.
+Success changes a pending request to `ACKNOWLEDGED` and records the event. An optional catalog `response_id` can also be sent for an already acknowledged request. The latest reply is included in the request snapshot.
 
 ### `POST /api/crew/requests/<request_id>/complete`
 

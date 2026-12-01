@@ -678,6 +678,14 @@ def classify_text(transcript: str, *, asr: dict[str, Any] | None = None) -> Clas
         }
 
     candidates = _merge_urgent_candidates(ranked, flagged, limit=3)
+    if top1_id == "baby_care" and any(
+        signal["intent_id"] == "medical_help" and signal["strength"] == "strong"
+        for signal in signals
+    ):
+        # Surface the explicit medical cue ahead of a conflicting baby-care score.
+        candidates = [("medical_help", scores["medical_help"])] + [
+            candidate for candidate in candidates if candidate[0] != "medical_help"
+        ][:2]
     candidates_payload: list[IntentCandidate] = [
         {"intent_id": intent_id, "score": round(float(score), 4)}
         for intent_id, score in candidates

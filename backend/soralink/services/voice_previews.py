@@ -1,7 +1,6 @@
 """Persist voice previews and track confirmation or rejection."""
 
 import json
-import os
 import sqlite3
 import uuid
 from typing import Any
@@ -12,6 +11,7 @@ from . import requests_service
 from soralink.database import get_db, now_ms, transaction
 
 DEFAULT_PREVIEW_TTL_SECONDS = 30 * 60
+MAX_TRANSCRIPT_LENGTH = 2000
 
 
 def _preview_from_row(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
@@ -83,54 +83,6 @@ def create_voice_preview(
     return _preview_from_row(row)
 
 
-def get_voice_preview(preview_id: str) -> dict[str, Any] | None:
-    """Retrieve a voice preview by ID."""
-    with get_db() as connection:
-        row = connection.execute(
-            "SELECT * FROM voice_previews WHERE id = ?",
-            (preview_id,),
-        ).fetchone()
-
-    return _preview_from_row(row) if row is not None else None
-
-
-def consume_voice_preview(
-    preview_id: str,
-    request_id: str,
-    current_time_ms: int | None = None,
-) -> None:
-    """Mark a preview as consumed by a created request."""
-    timestamp = current_time_ms if current_time_ms is not None else now_ms()
-    with get_db() as connection:
-        with transaction(connection):
-            connection.execute(
-                """
-                UPDATE voice_previews
-                SET consumed_at_ms = ?, request_id = ?
-                WHERE id = ?
-                """,
-                (timestamp, request_id, preview_id),
-            )
-
-
-def reject_voice_preview(
-    preview_id: str,
-    current_time_ms: int | None = None,
-) -> None:
-    """Mark a preview as rejected via none_of_these."""
-    timestamp = current_time_ms if current_time_ms is not None else now_ms()
-    with get_db() as connection:
-        with transaction(connection):
-            connection.execute(
-                """
-                UPDATE voice_previews
-                SET consumed_at_ms = ?, request_id = 'REJECTED'
-                WHERE id = ?
-                """,
-                (timestamp, preview_id),
-            )
-
-
 class PreviewError(Exception):
     def __init__(self, message: str, status: int, code: str):
         super().__init__(message)
@@ -139,10 +91,13 @@ class PreviewError(Exception):
         self.code = code
 
 
-def _owned_preview(session_id: str, preview_id: str) -> dict[str, Any]:
-    preview = get_voice_preview(preview_id)
-    if preview is None:
+def _owned_preview(connection: sqlite3.Connection, session_id: str, preview_id: str) -> dict:
+    row = connection.execute(
+        "SELECT * FROM voice_previews WHERE id = ?", (preview_id,)
+    ).fetchone()
+    if row is None:
         raise PreviewError("Voice preview not found", 404, "NOT_FOUND")
+    preview = dict(row)
     if preview["session_id"] != session_id:
         raise PreviewError("Preview does not belong to authenticated session", 403, "FORBIDDEN")
     if preview["expires_at_ms"] <= database.now_ms():
@@ -150,50 +105,43 @@ def _owned_preview(session_id: str, preview_id: str) -> dict[str, Any]:
     return preview
 
 
-def confirm_preview(session: dict, preview_id: str, intent_id: str) -> tuple[dict, bool]:
-    preview = _owned_preview(session["id"], preview_id)
-    # Reject previously consumed previews, except for a valid idempotent retry.
-    if preview["consumed_at_ms"] is not None:
-        existing_req_id = preview.get("request_id")
-
-        if existing_req_id == "REJECTED":
-            raise PreviewError(
-                "Preview was previously rejected",
-                409,
-                "PREVIEW_REJECTED",
-            )
-
-        if existing_req_id:
-            existing_req = requests_service.get_request_by_id(
-                existing_req_id
-            )
-
-            if existing_req is not None:
-                if existing_req["intent_id"] == intent_id:
+def confirm_preview(
+    session: dict, preview_id: str, intent_id: str, transcript: str | None = None
+) -> tuple[dict, bool]:
+    with get_db() as connection, transaction(connection, immediate=True):
+        preview = _owned_preview(connection, session["id"], preview_id)
+        if preview["consumed_at_ms"] is not None:
+            existing_req_id = preview["request_id"]
+            if existing_req_id == "REJECTED":
+                raise PreviewError("Preview was previously rejected", 409, "PREVIEW_REJECTED")
+            if existing_req_id:
+                existing_req = requests_service.get_request_by_id(existing_req_id)
+                if existing_req is not None and existing_req["intent_id"] == intent_id:
                     return existing_req, False
+            raise PreviewError(
+                "Preview has already been consumed", 409, "PREVIEW_ALREADY_CONSUMED"
+            )
 
-                raise PreviewError(
-                    "Preview was already confirmed with a different intent",
-                    409,
-                    "PREVIEW_ALREADY_CONSUMED",
-                )
-
-        raise PreviewError(
-            "Preview has already been consumed",
-            409,
-            "PREVIEW_ALREADY_CONSUMED",
+        notes = transcript.strip() if transcript is not None else preview["transcript"]
+        if not notes:
+            raise PreviewError("Transcript cannot be blank", 400, "INVALID_NOTES")
+        created = requests_service.create_request(
+            session, intent_id, client_request_id=f"preview-{preview_id}",
+            notes=notes, connection=connection, max_note_length=MAX_TRANSCRIPT_LENGTH,
         )
-
-    # Validate intent ID and create request
-    created = requests_service.create_request(
-        session, intent_id, client_request_id=f"preview-{preview_id}"
-    )
-    consume_voice_preview(preview_id, created["id"])
-    return created, created.get("was_created", True)
+        connection.execute(
+            "UPDATE voice_previews SET transcript = ?, consumed_at_ms = ?, request_id = ? WHERE id = ?",
+            (notes, now_ms(), created["id"], preview_id),
+        )
+        return created, created["was_created"]
 
 
 def reject_preview(session: dict, preview_id: str) -> None:
-    preview = _owned_preview(session["id"], preview_id)
-    if preview["consumed_at_ms"] is not None:
-        raise PreviewError("Preview has already been consumed", 409, "PREVIEW_ALREADY_CONSUMED")
-    reject_voice_preview(preview_id)
+    with get_db() as connection, transaction(connection, immediate=True):
+        preview = _owned_preview(connection, session["id"], preview_id)
+        if preview["consumed_at_ms"] is not None:
+            raise PreviewError("Preview has already been consumed", 409, "PREVIEW_ALREADY_CONSUMED")
+        connection.execute(
+            "UPDATE voice_previews SET consumed_at_ms = ?, request_id = 'REJECTED' WHERE id = ?",
+            (now_ms(), preview_id),
+        )

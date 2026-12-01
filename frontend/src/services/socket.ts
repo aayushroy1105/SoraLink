@@ -1,9 +1,10 @@
 /**
  * SoraLink Real-Time Socket.IO Client Service
- * Connects to the Flask-SocketIO backend on same origin (proxied to port 5000)
+ * Connects to the Flask-SocketIO backend on same origin (proxied to port 5001)
  */
 
 import { io, Socket } from "socket.io-client"
+import { isCrewRoute } from "../utils/routes"
 
 type SocketEventHandler = (...args: any[]) => void
 
@@ -21,23 +22,15 @@ class SocketService {
       this.socket = null
     }
 
-    const isCrewRoute =
-      typeof window !== "undefined" &&
-      (window.location.hash.includes("crew") || window.location.pathname.includes("/crew"))
+    const token = explicitToken || (isCrewRoute()
+      ? sessionStorage.getItem("soralink_crew_token")
+      : localStorage.getItem("soralink_passenger_token"))
 
-    const token =
-      explicitToken ||
-      (isCrewRoute
-        ? sessionStorage.getItem("soralink_crew_token") || localStorage.getItem("soralink_passenger_token")
-        : localStorage.getItem("soralink_passenger_token") || sessionStorage.getItem("soralink_crew_token")) ||
-      undefined
-
-    // Pure HTTP long-polling for 100% reliable Flask WSGI development server compatibility
+    // Use same-origin HTTP polling through the Vite proxy.
     this.socket = io({
       path: "/socket.io",
       transports: ["polling"],
-      auth: token ? { token } : undefined,
-      query: token ? { token } : undefined,
+      auth: { token, reconnect: true },
       withCredentials: true,
       reconnection: true,
       reconnectionAttempts: Infinity,
@@ -46,7 +39,6 @@ class SocketService {
     })
 
     this.socket.on("connect", () => {
-      console.log("[SoraLink Socket] Connected to backend", this.socket?.id)
       this.trigger("connect_status", true)
     })
 

@@ -28,7 +28,7 @@ import {
   Sparkles,
   Layers,
 } from "lucide-react"
-import { playSoftTap, playCabinChime } from "../utils/audio"
+import { selectLocalSpeechVoice, playSoftTap, playCabinChime } from "../utils/audio"
 import { api } from "../services/api"
 
 type AnnouncementRecording = {
@@ -312,7 +312,7 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
     utterance.onstart = () => setIsTestingAudio(true)
     utterance.onend = () => setIsTestingAudio(false)
     utterance.onerror = () => setIsTestingAudio(false)
-    window.speechSynthesis.speak(utterance)
+    if (selectLocalSpeechVoice(utterance)) window.speechSynthesis.speak(utterance)
   }
 
   const handleCustomBroadcastSubmit = (e: React.FormEvent) => {

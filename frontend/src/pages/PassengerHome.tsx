@@ -14,6 +14,7 @@ type PassengerHomeProps = {
   currentLanguage: Language
   activeBroadcast: PABroadcast | null
   myRequests: PassengerRequest[]
+  onVoiceConfirmed: (request: PassengerRequest) => void
   handleCancelRequest: (id: string) => void
   handleCreateRequest: (data: {
     category: RequestCategory
@@ -28,6 +29,7 @@ export function PassengerHome({
   activeBroadcast,
   myRequests,
   handleCancelRequest,
+  onVoiceConfirmed,
   handleCreateRequest,
 }: PassengerHomeProps) {
   const [activeCategoryModal, setActiveCategoryModal] =
@@ -166,15 +168,15 @@ export function PassengerHome({
       />
 
       {/* Voice Review & Confirmation Modal (Screen C) */}
-      <VoiceModal
-        isOpen={isVoiceModalOpen}
-        onClose={() => setIsVoiceModalOpen(false)}
-        currentLanguage={currentLanguage}
-        onSwitchToTyped={() => setIsTypedModalOpen(true)}
-        onSubmit={(data) => {
-          handleCreateRequest(data)
-        }}
-      />
+      {isVoiceModalOpen && (
+        <VoiceModal
+          isOpen={isVoiceModalOpen}
+          onClose={() => setIsVoiceModalOpen(false)}
+          currentLanguage={currentLanguage}
+          onSwitchToTyped={() => setIsTypedModalOpen(true)}
+          onConfirmed={onVoiceConfirmed}
+        />
+      )}
 
       {/* Typed Request Alternative Modal */}
       <TypedRequestModal

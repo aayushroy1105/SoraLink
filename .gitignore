@@ -5,6 +5,11 @@
 !.env.example
 *.pem
 *.key
+*.cer
+*.crt
+*.csr
+*.p12
+*.pfx
 .envrc
 certs/
 
@@ -54,6 +59,7 @@ logs/
 !/models/README.md
 
 # Local tooling and recovery artifacts
+local.soralink*.plist
 .codegraph/
 .projectmem/
 .soralink-recovery.*/

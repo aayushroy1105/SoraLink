@@ -1,9 +1,8 @@
 import React, { useState, useEffect, useRef } from "react"
-import { RequestCategory, Language, VoicePreviewOutcome } from "../types"
+import { PassengerRequest, RequestCategory, Language, VoicePreviewOutcome } from "../types"
 import { translations } from "../utils/translations"
 import {
   ALL_CANONICAL_INTENTS,
-  CANONICAL_VISUAL_CATEGORIES,
   INTENT_CATALOG,
   getIntentDisplay,
 } from "../data/canonicalData"
@@ -21,159 +20,26 @@ import {
 import { CategoryIcon } from "./RequestIcons"
 import { playSoftTap, playCabinChime } from "../utils/audio"
 import { api } from "../services/api"
+import { mapBackendRequest } from "../services/payloads"
 
 interface VoiceModalProps {
   isOpen: boolean
   onClose: () => void
   currentLanguage: Language
   onSwitchToTyped?: () => void
-  onSubmit: (data: {
-    category: RequestCategory
-    subDetails: string
-    notes: string
-    attributes: Record<string, string>
-  }) => void
+  onConfirmed: (request: PassengerRequest) => void
 }
 
-const KEYWORD_MAP: Record<RequestCategory, string[]> = {
-  // Urgent (4)
-  safety_concern: [
-    "safety", "hazard", "fire", "smoke", "burning", "flame", "engine", "spark", "danger", "seatbelt sign", "fuel", "gas leak",
-    "आग", "धुआं", "धुआँ", "खतरा", "जलने की बदबू", "इंजन", "आपातकाल", "आपातकालीन", "सुरक्षा", "सीटबेल्ट", "खतरनाक", "आग लगी",
-    "aag", "dhuan", "khatra", "jalne", "emergency", "fire", "smoke",
-    "火", "火災", "煙", "焦げ臭い", "煙が出ている", "火事", "エンジン", "危険", "安全",
-    "火災", "冒煙", "著火", "發動機", "危險", "安全",
-    "தீ", "புகை", "ஆபத்து", "எரிதல்",
-    "आग", "धूर", "धोका", "इंजिन", "सुरक्षा",
-  ],
-  medical_help: [
-    "doctor", "medic", "medical", "nurse", "chest pain", "heart", "breath", "breathing", "bleeding", "blood", "faint", "unconscious", "emergency", "injured", "wound",
-    "डॉक्टर", "दवा", "चिकित्सा", "सीने में दर्द", "सांस", "खून", "बेहोश", "दर्द", "चोट", "इमरजेंसी", "बीमार", "अस्पताल",
-    "doctor", "dard", "khoon", "saans", "behoshi", "tabiyat", "bimar",
-    "医者", "医師", "体調不良", "胸が痛い", "息が苦しい", "呼吸困難", "出血", "血", "怪我", "倒れた", "意識不明", "急病",
-    "醫生", "醫師", "胸痛", "呼吸困難", "流血", "受傷", "暈倒", "急救",
-    "மருத்துவர்", "நெஞ்சு வலி", "மூச்சுத்திணறல்", "இரத்தம்", "மருத்துவம்",
-    "डॉक्टर", "छातीत दुखणे", "श्वास", "रक्त", "जखमी", "तातडीची मदत",
-  ],
-  motion_sickness: [
-    "motion sickness", "vomit", "vomiting", "throw up", "nauseous", "nausea", "dizzy", "airsick", "sickness bag", "barf",
-    "उल्टी", "चक्कर", "जी मिचलाना", "मतली", "मोशन सिकनेस", "उल्टी का बैग",
-    "ulti", "chakkar", "ji ghabrana",
-    "吐き気", "乗り物酔い", "気分が悪い", "エチケット袋", "酔い止め", "嘔吐",
-    "暈機", "想吐", "嘔吐", "頭暈", "清潔袋",
-    "குமட்டல்", "வாந்தி", "மயக்கம்",
-    "मळमळ", "उलटी", "चक्कर",
-  ],
-  accessibility_assist: [
-    "assist", "accessibility", "wheelchair", "mobility", "walk", "stand", "transfer", "aisle chair",
-    "मदद", "सहायता", "सुलभता", "व्हीलचेयर", "चलने में परेशानी", "उठना", "खड़े होना", "चलना",
-    "madad", "sahayata", "chalne",
-    "お手伝い", "サポート", "車いす", "移動", "立ち上がれない", "歩行",
-    "行動不便", "協助", "輪椅", "扶持",
-    "மாற்றுத்திறனாளி", "உதவி", "சக்கர நாற்காலி",
-    "सुलभता", "मदत", "चालण्यास मदत", "व्हीलचेअर",
-  ],
+type VoiceRecording = {
+  stream?: MediaStream
+  recorder?: MediaRecorder
+  timer?: number
+  abort: AbortController
+}
 
-  // Routine (11)
-  lavatory_assist: [
-    "washroom", "toilet", "bathroom", "restroom", "lavatory", "loo", "pee", "occupied", "where is the washroom", "where is the bathroom", "where is the toilet", "restroom location",
-    "शौचालय", "वॉशरूम", "बाथरूम", "टॉयलेट", "शौचालय कहाँ है", "बाथरूम जाना है", "टॉयलेट किधर है", "वॉशरूम जाना है", "शौचालय किधर है", "वॉशरूम कहाँ है",
-    "washroom", "bathroom", "toilet", "shauchalay", "shauchalaya", "loo",
-    "お手洗い", "トイレ", "化粧室", "洗面所", "トイレはどこ",
-    "洗手間", "廁所", "化妝室", "便所", "洗手間在哪",
-    "கழிவறை", "கழிப்பறை", "டாய்லெட்",
-    "शौचालय", "टॉयलेट", "बाथरूम कुठे आहे",
-  ],
-  water_request: [
-    "water", "drink", "h2o", "thirst", "thirsty", "glass of water", "mineral water", "cold water", "warm water",
-    "पानी", "जल", "वाटर", "पीने का पानी", "ठंडा पानी", "गरम पानी", "गुनगुना पानी", "प्यास", "प्यासा", "पानी चाहिए", "पानी ला दो",
-    "paani", "pani", "pyas",
-    "お水", "水", "白湯", "冷水", "飲用水", "水ください", "のどが渇いた", "飲み物",
-    "喝水", "水", "礦泉水", "口渴", "溫水", "冰水",
-    "தண்ணீர்", "நீர்", "குடிநீர்", "வெந்நீர்", "தாகம்",
-    "पाणी", "जल", "पिण्याचे पाणी", "कोमट पाणी", "तहान",
-  ],
-  blanket_request: [
-    "blanket", "cold", "chilly", "freezing", "warmth", "cover", "quilt",
-    "कंबल", "ब्लैंकेट", "ठंड", "कंबल चाहिए", "ठंड लग रही है", "चादर", "ओढ़ने", "सर्दी",
-    "kambal", "thand", "thandi",
-    "毛布", "ブランケット", "寒い", "冷気", "冷える", "掛け物",
-    "毛毯", "冷", "毯子", "太冷了", "保暖",
-    "போர்வை", "பிளாங்கெட்", "குளிர்", "போர்வை வேண்டும்",
-    "ब्लँकेट", "घोंगडी", "थंडी", "ब्लँकेट हवे", "चादर",
-  ],
-  pillow_request: [
-    "pillow", "cushion", "sleep", "rest", "tired", "headrest", "nap",
-    "तकिया", "पिलो", "सिरहाने", "तकिया चाहिए", "सोना है", "नींद आ रही है", "कुशन",
-    "takiya", "neend", "sona",
-    "枕", "まくら", "眠い", "横になりたい", "クッション", "睡眠",
-    "枕頭", "靠枕", "睡覺", "想睡", "抱枕",
-    "தலையணை", "பில்லோ", "தலையணை வேண்டும்", "தூக்கம்",
-    "उशी", "पिलो", "उशी हवी", "झोप",
-  ],
-  bag_help: [
-    "bag", "baggage", "luggage", "overhead", "bin", "locker", "suitcase", "carry-on", "heavy bag",
-    "सामान", "बैग", "लगेज", "सूटकेस", "ऊपर रखना", "सामान उठाने में मदद", "भारी बैग",
-    "saman", "bag", "luggage",
-    "荷物", "手荷物", "手荷物棚", "スーツケース", "上の棚", "重い荷物",
-    "行李", "隨身行李", "行李艙", "行李架", "皮箱",
-    "கைப்பை", "பயணப்பை", "சூட்கேஸ்",
-    "सामान", "बॅग", "लगेज", "सामान ठेवणे",
-  ],
-  headphone_request: [
-    "headphone", "headphones", "earphone", "earphones", "headset", "audio", "jack", "entertainment",
-    "हेडफ़ोन", "ईयरफ़ोन", "हेडसेट", "ईयरबड", "आवाज़ नहीं आ रही",
-    "headphone", "earphone",
-    "ヘッドホン", "イヤホン", "音声", "イヤフォン",
-    "耳機", "耳麥", "耳塞",
-    "ஹெட்போன்", "இயர்போன்",
-    "हेडफोन", "इयरफोन",
-  ],
-  meal_inquiry: [
-    "meal", "food", "dinner", "lunch", "breakfast", "eat", "hungry", "snack", "menu", "vegetarian", "dietary",
-    "खाना", "भोजन", "नाश्ता", "भूख", "भूख लगी है", "खाना कब मिलेगा", "शाकाहारी",
-    "khana", "bhookh", "bhojan",
-    "機内食", "お食事", "ご飯", "お腹空いた", "メニュー", "配膳",
-    "餐點", "飛機餐", "用餐", "肚子餓", "菜單", "素食",
-    "உணவு", "சாப்பாடு", "பசி", "காலை உணவு",
-    "जेवण", "खाद्यपदार्थ", "भूक", "नाश्ता",
-  ],
-  tea_coffee: [
-    "tea", "coffee", "hot drink", "green tea", "black tea", "espresso", "latte", "decaf",
-    "चाय", "कॉफ़ी", "गर्म चाय", "कॉफी", "ग्रीन टी", "चाय चाहिए", "गरम पानी",
-    "chai", "coffee", "chaha",
-    "お茶", "緑茶", "紅茶", "コーヒー", "温かいお茶", "ホットコーヒー",
-    "茶", "綠茶", "紅茶", "咖啡", "熱茶",
-    "தேநீர்", "காபி", "டீ",
-    "चहा", "कॉफी", "ग्रीन टी",
-  ],
-  seat_issue: [
-    "seat", "recline", "tray table", "armrest", "reading light", "broken", "stuck", "screen",
-    "सीट", "ट्रे टेबल", "सीट पीछे नहीं हो रही", "टेबल टूटी है", "लाइट खराब है", "स्क्रीन",
-    "seat", "table", "recline",
-    "座席", "シート", "リクライニング", "テーブル", "読書灯", "壊れている", "動かない",
-    "座椅", "椅背", "餐桌", "閱讀燈", "故障", "卡住",
-    "இருக்கை", "மேஜை", "விளக்கு பழுது",
-    "सीट", "टेबल", "खराब", "लाईट",
-  ],
-  customs_form: [
-    "customs", "immigration", "declaration", "landing card", "arrival card", "form", "pen", "write",
-    "सीमा शुल्क", "आव्रजन", "कस्टम फॉर्म", "इमिग्रेशन कार्ड", "फॉर्म", "पेन", "लिखने के लिए पेन",
-    "customs", "form", "pen", "immigration",
-    "税関申告書", "入国カード", "申告書", "ペン", "ボールペン",
-    "海關申報單", "入境卡", "申報表", "原子筆", "筆",
-    "சுங்கப் படிவம்", "குடியேற்ற அட்டை", "பேனா",
-    "इमिग्रेशन फॉर्म", "कस्टम्स", "पेन",
-  ],
-  baby_care: [
-    "baby", "infant", "diaper", "bassinet", "formula", "milk", "bottle", "child",
-    "बच्चा", "शिशु", "डायपर", "बच्चे का दूध", "गर्म पानी बोतल", "पालना",
-    "baby", "bachha", "diaper",
-    "赤ちゃん", "乳幼児", "ミルク", "オムツ", "ベビーベッド", "調乳",
-    "嬰兒", "幼兒", "尿布", "奶粉", "熱水沖奶",
-    "குழந்தை", "பால்", "டயப்பர்",
-    "बाळ", "लहान मूल", "डायपर", "दूध",
-  ],
+function releaseRecording(recording: VoiceRecording) {
+  window.clearTimeout(recording.timer)
+  recording.stream?.getTracks().forEach((track) => track.stop())
 }
 
 export const VoiceModal: React.FC<VoiceModalProps> = ({
@@ -181,8 +47,9 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
   onClose,
   currentLanguage,
   onSwitchToTyped,
-  onSubmit,
+  onConfirmed,
 }) => {
+  const [isStarting, setIsStarting] = useState(false)
   const [isListening, setIsListening] = useState(false)
   const [isProcessing, setIsProcessing] = useState(false)
   const [transcript, setTranscript] = useState("")
@@ -198,315 +65,117 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
   )
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [errorText, setErrorText] = useState("")
-  const latestTranscriptRef = useRef("")
-  const recognitionRef = useRef<any>(null)
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
-  const audioChunksRef = useRef<Blob[]>([])
-  const streamRef = useRef<MediaStream | null>(null)
+  const [reviewedTranscript, setReviewedTranscript] = useState("")
+  const recordingRef = useRef<VoiceRecording | null>(null)
+  const confirmingRef = useRef(false)
+  const canRecord = typeof MediaRecorder !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia)
+  const requiresManualChoice = Boolean(previewId) && transcript.trim() !== reviewedTranscript
+  const busy = isStarting || isListening || isProcessing || isSubmitting
 
-  const SpeechRecognitionCtor =
-    typeof window !== "undefined"
-      ? (window as any).SpeechRecognition ||
-        (window as any).webkitSpeechRecognition
-      : undefined
-
-  // Reset state when modal opens
-  useEffect(() => {
-    if (!isOpen) {
-      setTranscript("")
-      setPreviewId(null)
-      setSuggestedCategory(null)
-      setConfidenceScore(0)
-      setAlternativeIntents([])
-      setIsListening(false)
-      setIsProcessing(false)
-      setIsSubmitting(false)
-      setErrorText("")
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop())
-        streamRef.current = null
-      }
-      return
-    }
-
-    setTranscript("")
-    setPreviewId(null)
-    setSuggestedCategory(null)
-    setConfidenceScore(0)
-    setAlternativeIntents([])
-    setErrorText("")
-  }, [isOpen])
-
-  // Setup Web Speech recognition for real-time live preview while recording
-  useEffect(() => {
-    if (!isOpen || !SpeechRecognitionCtor) return
-    const recognition = new SpeechRecognitionCtor()
-    recognition.continuous = false
-    recognition.interimResults = true
-
-    const langMap: Record<Language, string> = {
-      ja: "ja-JP",
-      zh: "zh-TW",
-      hi: "hi-IN",
-      ta: "ta-IN",
-      mr: "mr-IN",
-      en: "en-US",
-    }
-    recognition.lang = langMap[currentLanguage] || "en-US"
-
-    recognition.onresult = (event: any) => {
-      const text = event.results[event.resultIndex][0].transcript
-      latestTranscriptRef.current = text
-      setTranscript(text)
-      classifySpokenText(text)
-    }
-    recognition.onerror = () => {
-      // Non-fatal, MediaRecorder will still process audio via Whisper
-    }
-    recognitionRef.current = recognition
-
-    return () => {
-      try {
-        recognition.abort()
-      } catch {}
-      recognitionRef.current = null
-    }
-  }, [isOpen, currentLanguage, SpeechRecognitionCtor])
+  useEffect(() => () => {
+    const recording = recordingRef.current
+    if (!recording) return
+    recordingRef.current = null
+    recording.abort.abort()
+    if (recording.recorder?.state === "recording") recording.recorder.stop()
+    releaseRecording(recording)
+  }, [])
 
   if (!isOpen) return null
 
   const t = translations[currentLanguage]
 
-  const classifySpokenText = (text: string) => {
-    const trimmed = text.trim()
-    if (!trimmed) {
-      setSuggestedCategory(null)
-      setConfidenceScore(0)
-      setAlternativeIntents([])
-      return
-    }
-
-    const lower = trimmed.toLowerCase()
-    let matched: RequestCategory | null = null
-    let maxMatches = 0
-
-    for (const cat of ALL_CANONICAL_INTENTS) {
-      const keywords = KEYWORD_MAP[cat] || []
-      const count = keywords.filter((k) =>
-        lower.includes(k.toLowerCase()),
-      ).length
-      if (count > maxMatches) {
-        maxMatches = count
-        matched = cat
-      }
-    }
-
-    if (matched && maxMatches > 0) {
-      setSuggestedCategory(matched)
-
-      if (
-        lower.includes("warm") ||
-        lower.includes("白湯") ||
-        lower.includes("温") ||
-        lower.includes("溫") ||
-        lower.includes("गुनगुना") ||
-        lower.includes("गरम") ||
-        lower.includes("வெதுவெதுப்பான") ||
-        lower.includes("कोमट")
-      ) {
-        setTemperature("WARM")
-      } else if (
-        lower.includes("room") ||
-        lower.includes("常温") ||
-        lower.includes("常溫") ||
-        lower.includes("सामान्य") ||
-        lower.includes("सादा") ||
-        lower.includes("சாதாரண")
-      ) {
-        setTemperature("ROOM_TEMP")
-      } else {
-        setTemperature("COLD")
-      }
-
-      if (maxMatches > 1) {
-        setConfidenceScore(0.94)
-        setOutcome("SUGGESTED")
-      } else {
-        setConfidenceScore(0.78)
-        setOutcome("REQUIRES_CHOICE")
-      }
-
-      // Up to two candidate alternative intents (Section 13.1 Screen C)
-      const alts = ALL_CANONICAL_INTENTS.filter((c) => c !== matched).slice(
-        0,
-        2,
-      )
-      setAlternativeIntents(alts)
-    } else {
-      // No match found: NEVER arbitrarily default to water_request
-      setSuggestedCategory(null)
-      setConfidenceScore(0.35)
-      setOutcome("UNRELIABLE")
-      setAlternativeIntents([...ALL_CANONICAL_INTENTS.slice(0, 4)])
-    }
-  }
-
-  const stopRecording = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
-      mediaRecorderRef.current.stop()
-    }
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop()
-      } catch {}
-    }
-    setIsListening(false)
-  }
-
   const startRecording = async () => {
-    setTranscript("")
-    latestTranscriptRef.current = ""
-    setPreviewId(null)
-    setErrorText("")
-    audioChunksRef.current = []
-
-    if (
-      typeof navigator === "undefined" ||
-      !navigator.mediaDevices ||
-      typeof navigator.mediaDevices.getUserMedia !== "function"
-    ) {
-      setErrorText(
-        "Microphone input requires HTTPS or localhost on mobile browsers. Please use the request cards or typed request option."
-      )
+    if (recordingRef.current || confirmingRef.current) return
+    if (!canRecord) {
+      setErrorText("Microphone recording requires HTTPS or localhost and MediaRecorder support.")
       return
+    }
+
+    const recording: VoiceRecording = { abort: new AbortController() }
+    recordingRef.current = recording
+    setIsStarting(true)
+    setErrorText("")
+
+    function finish(error = "") {
+      releaseRecording(recording)
+      if (recordingRef.current !== recording) return
+      recordingRef.current = null
+      setIsStarting(false)
+      setIsListening(false)
+      setIsProcessing(false)
+      setErrorText(error)
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      streamRef.current = stream
-
-      const mimeCandidates = [
-        "audio/webm;codecs=opus",
-        "audio/webm",
-        "audio/mp4",
-        "audio/wav",
-      ]
-      const supportedMime = mimeCandidates.find((m) =>
-        typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m)
-      )
-
-      const recorder = supportedMime
-        ? new MediaRecorder(stream, { mimeType: supportedMime })
-        : new MediaRecorder(stream)
-
-      recorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) {
-          audioChunksRef.current.push(e.data)
-        }
+      recording.stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      if (recordingRef.current !== recording) {
+        releaseRecording(recording)
+        return
       }
-
+      const recorder = new MediaRecorder(recording.stream)
+      recording.recorder = recorder
+      const chunks: Blob[] = []
+      recorder.ondataavailable = (event) => {
+        if (event.data.size) chunks.push(event.data)
+      }
+      recorder.onerror = () => finish("Recording failed. Try again or use a request card.")
       recorder.onstop = async () => {
+        releaseRecording(recording)
+        if (recordingRef.current !== recording) return
+        if (!chunks.length) {
+          finish("No audio was recorded. Try again or use a request card.")
+          return
+        }
+
         setIsListening(false)
-        if (streamRef.current) {
-          streamRef.current.getTracks().forEach((track) => track.stop())
-          streamRef.current = null
-        }
-
-        if (audioChunksRef.current.length === 0) return
-
-        const audioBlob = new Blob(audioChunksRef.current, {
-          type: recorder.mimeType || "audio/webm",
-        })
-
-        // Send to local Whisper + SetFit pipeline on backend
         setIsProcessing(true)
+        const audio = new Blob(chunks, { type: recorder.mimeType || chunks[0].type })
+        const filename = audio.type.includes("mp4") ? "voice.mp4" : "voice.webm"
+        recording.timer = window.setTimeout(() => recording.abort.abort(), 45000)
         try {
-          const preview = await api.uploadVoiceRequest(
-            audioBlob,
-            recorder.mimeType?.includes("mp4") ? "voice.mp4" : "voice.webm"
-          )
-
+          const preview = await api.uploadVoiceRequest(audio, filename, recording.abort.signal)
+          if (recordingRef.current !== recording) return
           setPreviewId(preview.preview_id)
-          if (preview.transcript) {
-            setTranscript(preview.transcript)
-            latestTranscriptRef.current = preview.transcript
-            classifySpokenText(preview.transcript)
-          }
-
-          if (preview.intent_id) {
-            setSuggestedCategory(preview.intent_id as RequestCategory)
-          }
-          if (preview.confidence) {
-            setConfidenceScore(preview.confidence)
-          }
-          if (preview.outcome) {
-            setOutcome(preview.outcome)
-          }
-          if (preview.attributes?.temperature) {
-            setTemperature(preview.attributes.temperature as any)
-          }
-          if (preview.alternatives && preview.alternatives.length > 0) {
-            setAlternativeIntents(
-              preview.alternatives
-                .map((a) => a.intent_id as RequestCategory)
-                .filter(Boolean)
-            )
-          }
-        } catch (err: any) {
-          console.warn("Backend voice processing warning, fallback to client classification:", err)
-          const fallbackText = latestTranscriptRef.current || transcript
-          if (fallbackText) {
-            setTranscript(fallbackText)
-            classifySpokenText(fallbackText)
-          }
-        } finally {
-          setIsProcessing(false)
+          setTranscript(preview.transcript)
+          setReviewedTranscript(preview.transcript.trim())
+          setSuggestedCategory(preview.outcome === "SUGGESTED" ? preview.intent_id ?? null : null)
+          setConfidenceScore(preview.confidence)
+          setOutcome(preview.outcome)
+          setAlternativeIntents(preview.alternatives.map((candidate) => candidate.intent_id))
+          const value = preview.attributes.temperature
+          setTemperature(value === "WARM" || value === "ROOM_TEMP" ? value : "COLD")
+          finish()
+        } catch (error) {
+          finish(recording.abort.signal.aborted
+            ? "Local voice processing timed out. Try again or use a request card."
+            : error instanceof Error ? error.message : "The recording could not be processed.")
         }
       }
-
-      recorder.start(250)
-      mediaRecorderRef.current = recorder
+      recorder.start()
+      setIsStarting(false)
       setIsListening(true)
-
-      // Also start Web Speech if available for instant interim visual feedback
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.start()
-        } catch {}
-      }
-
-      // Automatically stop after 15 seconds per Section 12.3
-      setTimeout(() => {
-        if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
-          stopRecording()
-        }
+      recording.timer = window.setTimeout(() => {
+        if (recorder.state === "recording") recorder.stop()
       }, 15000)
-    } catch (err: any) {
-      console.warn("Microphone access error:", err)
-      setErrorText("Microphone access denied or unavailable. You can type or use request cards.")
-      setIsListening(false)
+    } catch {
+      finish("Microphone access denied or unavailable. You can type or use request cards.")
     }
   }
 
   const toggleListening = () => {
     playSoftTap()
-    if (isListening) {
-      stopRecording()
-    } else {
-      startRecording()
-    }
+    const recorder = recordingRef.current?.recorder
+    if (recorder?.state === "recording") recorder.stop()
+    else if (!busy) void startRecording()
   }
 
-  const handleSelectAlternative = (alt: RequestCategory) => {
+  const handleSelectAlternative = (category: RequestCategory) => {
     playSoftTap()
-    setSuggestedCategory(alt)
-    setConfidenceScore(0.85)
-    setOutcome("SUGGESTED")
-    const newAlts = ALL_CANONICAL_INTENTS.filter((c) => c !== alt).slice(
-      0,
-      2,
-    )
-    setAlternativeIntents(newAlts)
+    setSuggestedCategory(category)
+    setConfidenceScore(0)
+    setOutcome("REQUIRES_CHOICE")
+    setErrorText("")
   }
 
   const handleNoneOfThese = async () => {
@@ -522,27 +191,24 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
     }
   }
 
-  const handleConfirmSend = () => {
-    if (isSubmitting || !suggestedCategory || !transcript.trim()) return
+  const handleConfirmSend = async () => {
+    if (busy || confirmingRef.current || !previewId || !suggestedCategory || !transcript.trim()) return
+    confirmingRef.current = true
     setIsSubmitting(true)
-    playCabinChime()
-
-    const display = getIntentDisplay(suggestedCategory, currentLanguage)
-    const attributes: Record<string, string> = {}
-    if (suggestedCategory === "water_request") {
-      attributes["temperature"] = temperature
+    setErrorText("")
+    try {
+      const result = await api.confirmVoiceRequest(previewId, suggestedCategory, transcript)
+      const request = mapBackendRequest(result.request)
+      if (suggestedCategory === "water_request") request.attributes = { temperature }
+      onConfirmed(request)
+      playCabinChime()
+      onClose()
+    } catch (error) {
+      setErrorText(error instanceof Error ? error.message : "Could not send the request. Try again.")
+    } finally {
+      confirmingRef.current = false
+      setIsSubmitting(false)
     }
-
-    onSubmit({
-      category: suggestedCategory,
-      subDetails: `${display.label}${
-        suggestedCategory === "water_request" ? ` (${temperature})` : ""
-      }`,
-      notes: transcript.trim(),
-      attributes,
-    })
-    setIsSubmitting(false)
-    onClose()
   }
 
   const suggestedMetadata = suggestedCategory
@@ -597,7 +263,7 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#202124]/65 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="absolute inset-0" onClick={onClose} />
+      <div className="absolute inset-0" onClick={() => { if (!confirmingRef.current) onClose() }} />
 
       <div className="relative w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-[#202124]/10 overflow-hidden z-10 animate-in slide-in-from-bottom-6 sm:zoom-in-95 duration-200 max-h-[92dvh] flex flex-col">
         {/* Header */}
@@ -618,6 +284,7 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
               playSoftTap()
               onClose()
             }}
+            disabled={isSubmitting}
             aria-label={t.actions.close}
             className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-full text-[#5F6368] hover:text-[#202124] hover:bg-[#EDE8DE]/60 transition-colors cursor-pointer"
           >
@@ -632,7 +299,7 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
               <button
                 type="button"
                 onClick={toggleListening}
-                disabled={isProcessing}
+                disabled={isStarting || isProcessing || isSubmitting}
                 className={`w-12 h-12 rounded-full flex items-center justify-center text-white shadow-sm transition-all active:scale-95 disabled:opacity-40 cursor-pointer ${
                   isListening
                     ? "bg-[#C8102E] animate-pulse"
@@ -680,9 +347,9 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
             )}
           </div>
 
-          {!SpeechRecognitionCtor && (
+          {!canRecord && (
             <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
-              {t.voice.unsupported}
+              Microphone recording is unavailable. Use trusted HTTPS or choose a typed request.
             </div>
           )}
 
@@ -705,9 +372,12 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
               value={transcript}
               onChange={(e) => {
                 setTranscript(e.target.value)
-                latestTranscriptRef.current = e.target.value
-                classifySpokenText(e.target.value)
+                setSuggestedCategory(null)
+                setOutcome("REQUIRES_CHOICE")
+                setErrorText("")
               }}
+              disabled={busy || !previewId}
+              maxLength={2000}
               placeholder={t.voice.transcriptPlaceholder}
               rows={2}
               className="w-full p-3 rounded-xl border border-[#202124]/15 bg-white text-sm text-[#202124] focus:outline-hidden focus:ring-2 focus:ring-[#C8102E]/40 leading-relaxed resize-none placeholder:text-[#80868B]"
@@ -751,6 +421,25 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
             </div>
           )}
 
+          {requiresManualChoice && transcript.trim() && (
+            <label className="block text-xs font-semibold text-[#202124]">
+              Choose a request for the edited transcript
+              <select
+                value={suggestedCategory ?? ""}
+                onChange={(event) => handleSelectAlternative(event.target.value as RequestCategory)}
+                disabled={busy}
+                className="mt-1 w-full rounded-xl border border-[#202124]/15 p-2.5"
+              >
+                <option value="" disabled>Select a request</option>
+                {ALL_CANONICAL_INTENTS.map((category) => (
+                  <option key={category} value={category}>
+                    {getIntentDisplay(category, currentLanguage).label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
           {/* Suggested Intent Card (Only shown when an intent was detected) */}
           {suggestedCategory && (
             <div className="space-y-2">
@@ -785,14 +474,14 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="text-right shrink-0">
+                  {confidenceScore > 0 && <div className="text-right shrink-0">
                     <span className="text-[10px] text-[#80868B] block uppercase tracking-wider">
                       {t.voice.confidence}
                     </span>
                     <span className="font-mono text-xs font-bold text-emerald-700">
                       {Math.round(confidenceScore * 100)}%
                     </span>
-                  </div>
+                  </div>}
                 </div>
 
                 {/* Attributes (e.g. Temperature for water) */}
@@ -831,16 +520,17 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
           )}
 
           {/* Up to Two Candidate Alternative Intents (Section 13.1 Screen C) */}
-          {alternativeIntents.length > 0 && (
+          {!requiresManualChoice && (alternativeIntents.length > 0 || previewId) && (
             <div className="space-y-1.5">
               <span className="text-xs font-semibold uppercase tracking-wider text-[#5F6368] block">
                 {t.voice.alternatives}
               </span>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {alternativeIntents.map((alt) => (
+                {alternativeIntents.filter((alt) => alt !== suggestedCategory).map((alt) => (
                   <button
                     key={alt}
                     type="button"
+                    disabled={busy}
                     onClick={() => handleSelectAlternative(alt)}
                     className="p-2.5 rounded-xl border border-[#202124]/10 hover:border-[#202124]/20 hover:bg-[#FAF8F3] text-left transition-all flex items-center gap-2.5 cursor-pointer"
                   >
@@ -859,6 +549,7 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
                 ))}
                 <button
                   type="button"
+                  disabled={busy}
                   onClick={handleNoneOfThese}
                   className="p-2.5 rounded-xl border border-dashed border-[#202124]/20 hover:bg-[#FAF8F3] text-left transition-all flex items-center gap-2 cursor-pointer col-span-full"
                 >
@@ -898,7 +589,7 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
             <button
               type="button"
               disabled={
-                isSubmitting || !suggestedCategory || !transcript.trim()
+                busy || !previewId || !suggestedCategory || !transcript.trim()
               }
               onClick={handleConfirmSend}
               className="w-2/3 min-h-12 px-4 rounded-xl bg-[#C8102E] hover:bg-[#B00E28] active:bg-[#8F0A20] disabled:opacity-40 text-white font-semibold text-xs tracking-wide shadow-md transition-all active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer"

@@ -6,6 +6,7 @@ import json
 import sqlite3
 import time
 import uuid
+from contextlib import nullcontext
 from typing import Any
 
 from soralink.config.paths import CATALOG_DIR
@@ -164,6 +165,12 @@ def _request_from_row(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
     item["acknowledged_at"] = item.get("acknowledged_at_ms")
     item["completed_at"] = item.get("completed_at_ms")
 
+    if item.get("crew_reply_id"):
+        reply = load_crew_responses().get(item["crew_reply_id"], {})
+        messages = reply.get("messages", {})
+        item["crew_reply_text_en"] = messages.get("en")
+        item["crew_reply_text_ja"] = messages.get("ja")
+
     # Priority in uppercase for API response envelope
     if "priority" in item and isinstance(item["priority"], str):
         item["priority"] = item["priority"].upper()
@@ -190,6 +197,8 @@ def create_request(
     client_request_id: str | None = None,
     *,
     notes: str | None = None,
+    connection: sqlite3.Connection | None = None,
+    max_note_length: int = MAX_NOTE_LENGTH,
 ) -> dict[str, Any]:
     """Create a visual/typed passenger request with deduplication and idempotency.
 
@@ -204,18 +213,19 @@ def create_request(
             raise InvalidNotesError("notes must be a string or null")
         notes = notes.strip() or None
         if notes is not None:
-            if len(notes) > MAX_NOTE_LENGTH:
-                raise InvalidNotesError(f"notes must be at most {MAX_NOTE_LENGTH} characters")
+            if len(notes) > max_note_length:
+                raise InvalidNotesError(f"notes must be at most {max_note_length} characters")
             if "\x00" in notes or any("\ud800" <= char <= "\udfff" for char in notes):
                 raise InvalidNotesError("notes must contain valid text")
     priority = intent["priority"]  # 'urgent' or 'routine' for DB CHECK constraint
     timestamp = now_ms()
     request_id = str(uuid.uuid4())
 
-    with get_db() as connection:
+    owns_transaction = connection is None
+    with (get_db() if owns_transaction else nullcontext(connection)) as connection:
         try:
             # Acquire the write lock before reading to avoid a failed WAL snapshot upgrade.
-            with transaction(connection, immediate=True):
+            with (transaction(connection, immediate=True) if owns_transaction else nullcontext()):
                 # Confirm the session is still active in the database.
                 active_session = connection.execute(
                     """
@@ -325,10 +335,10 @@ def create_request(
 
         except sqlite3.IntegrityError as exc:
             # Handle concurrent race condition caught by idx_requests_no_active_duplicate
-            if "idx_requests_no_active_duplicate" in str(exc) or (
+            if owns_transaction and ("idx_requests_no_active_duplicate" in str(exc) or (
                 "UNIQUE constraint failed: requests.seat_label, requests.intent_id"
                 in str(exc)
-            ):
+            )):
                 with get_db() as conn:
                     row = conn.execute(
                         """
@@ -418,56 +428,45 @@ def _get_request(connection: sqlite3.Connection, request_id: str):
 def acknowledge_request(
     crew_session: dict[str, Any],
     request_id: str,
+    response_id: str | None = None,
 ) -> dict[str, Any]:
-    """Move a pending request to acknowledged. Repeated calls are handled idempotently."""
+    """Acknowledge a pending request and persist an optional catalog reply."""
     crew_id = _require_crew(crew_session)
-    timestamp = now_ms()
+    with get_db() as connection, transaction(connection, immediate=True):
+        request = _get_request(connection, request_id)
+        if request["status"] not in ("PENDING", "ACKNOWLEDGED"):
+            raise InvalidTransitionError("Only active requests can be acknowledged")
 
-    with get_db() as connection:
-        with transaction(connection):
-            request = _get_request(connection, request_id)
-
-            if request["status"] == "ACKNOWLEDGED":
-                result = _request_from_row(request)
-                result["was_updated"] = False
-                return result
-
-            if request["status"] != "PENDING":
-                raise InvalidTransitionError(
-                    "Only pending requests can be acknowledged"
-                )
-
+        acknowledged = request["status"] == "PENDING"
+        reply_updated = response_id is not None and response_id != request["crew_reply_id"]
+        if acknowledged or reply_updated:
+            timestamp = now_ms()
             connection.execute(
                 """
                 UPDATE requests
-                SET status = 'ACKNOWLEDGED',
-                    updated_at_ms = ?,
-                    acknowledged_at_ms = ?,
-                    acknowledged_by = ?
-                WHERE id = ? AND status = 'PENDING'
+                SET status = 'ACKNOWLEDGED', updated_at_ms = ?,
+                    acknowledged_at_ms = COALESCE(acknowledged_at_ms, ?),
+                    acknowledged_by = COALESCE(acknowledged_by, ?),
+                    crew_reply_id = COALESCE(?, crew_reply_id)
+                WHERE id = ?
                 """,
-                (timestamp, timestamp, crew_id, request_id),
+                (timestamp, timestamp, crew_id, response_id, request_id),
             )
-
-            connection.execute(
-                """
-                INSERT INTO request_events (
-                    request_id, actor_session_id, event_type,
-                    details_json, created_at_ms
+            if acknowledged:
+                connection.execute(
+                    """
+                    INSERT INTO request_events (
+                        request_id, actor_session_id, event_type, details_json, created_at_ms
+                    ) VALUES (?, ?, 'ACKNOWLEDGED', '{}', ?)
+                    """,
+                    (request_id, crew_id, timestamp),
                 )
-                VALUES (?, ?, 'ACKNOWLEDGED', '{}', ?)
-                """,
-                (request_id, crew_id, timestamp),
-            )
+            request = _get_request(connection, request_id)
 
-        row = connection.execute(
-            "SELECT * FROM requests WHERE id = ?",
-            (request_id,),
-        ).fetchone()
-
-    result = _request_from_row(row)
-    result["was_updated"] = True
-    return result
+        result = _request_from_row(request)
+        result["was_updated"] = acknowledged
+        result["reply_updated"] = reply_updated
+        return result
 
 
 def complete_request(

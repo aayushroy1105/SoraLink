@@ -191,22 +191,12 @@ def create_request(
     *,
     notes: str | None = None,
 ) -> dict[str, Any]:
-    """Create a manual request under the same SQLite writer lock as voice."""
-    with get_db() as connection, transaction(connection, immediate=True):
-        return create_request_in_transaction(connection, passenger_session, intent_id, client_request_id, notes=notes)
+    """Create a visual/typed passenger request with deduplication and idempotency.
 
-
-def create_request_in_transaction(
-    connection: sqlite3.Connection,
-    passenger_session: dict[str, Any],
-    intent_id: str,
-    client_request_id: str | None = None,
-    *,
-    notes: str | None = None,
-) -> dict[str, Any]:
-    """Create or deduplicate using the caller's active writer transaction."""
-    if not connection.in_transaction:
-        raise RuntimeError("Request creation requires an active transaction")
+    Seat and role come from the authenticated session, not the request body.
+    Priority is loaded from the canonical intent catalog.
+    Returns request dictionary with 'was_created': True if newly inserted, False if deduplicated/idempotent.
+    """
     session_id, seat_label = _require_passenger(passenger_session)
     intent = validate_intent(intent_id)
     if notes is not None:
@@ -222,114 +212,143 @@ def create_request_in_transaction(
     timestamp = now_ms()
     request_id = str(uuid.uuid4())
 
-    # Confirm the session is still active in the database.
-    active_session = connection.execute(
-        """
-        SELECT id
-        FROM sessions
-        WHERE id = ?
-          AND role = 'passenger'
-          AND seat_label = ?
-          AND revoked_at_ms IS NULL
-          AND expires_at_ms > ?
-        """,
-        (session_id, seat_label, timestamp),
-    ).fetchone()
+    with get_db() as connection:
+        try:
+            # Acquire the write lock before reading to avoid a failed WAL snapshot upgrade.
+            with transaction(connection, immediate=True):
+                # Confirm the session is still active in the database.
+                active_session = connection.execute(
+                    """
+                    SELECT id
+                    FROM sessions
+                    WHERE id = ?
+                      AND role = 'passenger'
+                      AND seat_label = ?
+                      AND revoked_at_ms IS NULL
+                      AND expires_at_ms > ?
+                    """,
+                    (session_id, seat_label, timestamp),
+                ).fetchone()
 
-    if active_session is None:
-        raise PermissionError("Passenger session is no longer active")
+                if active_session is None:
+                    raise PermissionError("Passenger session is no longer active")
 
-    # 1. Idempotency key validation if client_request_id was provided
-    if client_request_id:
-        existing_events = connection.execute(
-            """
-            SELECT re.request_id, re.details_json, r.*
-            FROM request_events re
-            JOIN requests r ON re.request_id = r.id
-            WHERE re.actor_session_id = ?
-              AND re.event_type = 'CREATED'
-            """,
-            (session_id,),
-        ).fetchall()
+                # 1. Idempotency key validation if client_request_id was provided
+                if client_request_id:
+                    existing_events = connection.execute(
+                        """
+                        SELECT re.request_id, re.details_json, r.*
+                        FROM request_events re
+                        JOIN requests r ON re.request_id = r.id
+                        WHERE re.actor_session_id = ?
+                          AND re.event_type = 'CREATED'
+                        """,
+                        (session_id,),
+                    ).fetchall()
 
-        for ev in existing_events:
-            try:
-                details = json.loads(ev["details_json"])
-            except (TypeError, json.JSONDecodeError):
-                details = {}
-            if details.get("client_request_id") == client_request_id:
-                if ev["intent_id"] == intent_id:
-                    # Idempotent replay of original request
-                    result = _request_from_row(ev)
+                    for ev in existing_events:
+                        try:
+                            details = json.loads(ev["details_json"])
+                        except (TypeError, json.JSONDecodeError):
+                            details = {}
+                        if details.get("client_request_id") == client_request_id:
+                            if ev["intent_id"] == intent_id:
+                                # Idempotent replay of original request
+                                result = _request_from_row(ev)
+                                result["was_created"] = False
+                                return result
+                            else:
+                                # Conflicting reuse of idempotency key for different request
+                                raise IdempotencyConflictError(
+                                    "Idempotency key has already been used for a different request"
+                                )
+
+                # 2. Active-request deduplication: check for active request for same seat & intent
+                existing = connection.execute(
+                    """
+                    SELECT *
+                    FROM requests
+                    WHERE seat_label = ?
+                      AND intent_id = ?
+                      AND status IN ('PENDING', 'ACKNOWLEDGED')
+                    """,
+                    (seat_label, intent_id),
+                ).fetchone()
+
+                if existing is not None:
+                    # Contract requirement: return existing active request
+                    result = _request_from_row(existing)
                     result["was_created"] = False
                     return result
-                else:
-                    # Conflicting reuse of idempotency key for different request
-                    raise IdempotencyConflictError(
-                        "Idempotency key has already been used for a different request"
+
+                # 3. Create new request
+                connection.execute(
+                    """
+                    INSERT INTO requests (
+                        id, session_id, seat_label, intent_id, priority,
+                        status, created_at_ms, updated_at_ms,
+                        acknowledged_at_ms, completed_at_ms, acknowledged_by, notes
                     )
+                    VALUES (?, ?, ?, ?, ?, 'PENDING', ?, ?, NULL, NULL, NULL, ?)
+                    """,
+                    (
+                        request_id,
+                        session_id,
+                        seat_label,
+                        intent_id,
+                        priority,
+                        timestamp,
+                        timestamp,
+                        notes,
+                    ),
+                )
 
-    # 2. Active-request deduplication: check for active request for same seat & intent
-    existing = connection.execute(
-        """
-        SELECT *
-        FROM requests
-        WHERE seat_label = ?
-          AND intent_id = ?
-          AND status IN ('PENDING', 'ACKNOWLEDGED')
-        """,
-        (seat_label, intent_id),
-    ).fetchone()
+                event_details: dict[str, Any] = {"intent_id": intent_id}
+                if client_request_id:
+                    event_details["client_request_id"] = client_request_id
 
-    if existing is not None:
-        # Contract requirement: return existing active request
-        result = _request_from_row(existing)
-        result["was_created"] = False
-        return result
+                connection.execute(
+                    """
+                    INSERT INTO request_events (
+                        request_id, actor_session_id, event_type,
+                        details_json, created_at_ms
+                    )
+                    VALUES (?, ?, 'CREATED', ?, ?)
+                    """,
+                    (
+                        request_id,
+                        session_id,
+                        json.dumps(event_details),
+                        timestamp,
+                    ),
+                )
 
-    # 3. Create new request
-    connection.execute(
-        """
-        INSERT INTO requests (
-            id, session_id, seat_label, intent_id, priority,
-            status, created_at_ms, updated_at_ms,
-            acknowledged_at_ms, completed_at_ms, acknowledged_by, notes
-        )
-        VALUES (?, ?, ?, ?, ?, 'PENDING', ?, ?, NULL, NULL, NULL, ?)
-        """,
-        (
-            request_id,
-            session_id,
-            seat_label,
-            intent_id,
-            priority,
-            timestamp,
-            timestamp,
-            notes,
-        ),
-    )
+        except sqlite3.IntegrityError as exc:
+            # Handle concurrent race condition caught by idx_requests_no_active_duplicate
+            if "idx_requests_no_active_duplicate" in str(exc) or (
+                "UNIQUE constraint failed: requests.seat_label, requests.intent_id"
+                in str(exc)
+            ):
+                with get_db() as conn:
+                    row = conn.execute(
+                        """
+                        SELECT * FROM requests
+                        WHERE seat_label = ? AND intent_id = ?
+                          AND status IN ('PENDING', 'ACKNOWLEDGED')
+                        """,
+                        (seat_label, intent_id),
+                    ).fetchone()
+                    if row is not None:
+                        result = _request_from_row(row)
+                        result["was_created"] = False
+                        return result
+            raise
 
-    event_details: dict[str, Any] = {"intent_id": intent_id}
-    if client_request_id:
-        event_details["client_request_id"] = client_request_id
+        row = connection.execute(
+            "SELECT * FROM requests WHERE id = ?",
+            (request_id,),
+        ).fetchone()
 
-    connection.execute(
-        """
-        INSERT INTO request_events (
-            request_id, actor_session_id, event_type,
-            details_json, created_at_ms
-        )
-        VALUES (?, ?, 'CREATED', ?, ?)
-        """,
-        (
-            request_id,
-            session_id,
-            json.dumps(event_details),
-            timestamp,
-        ),
-    )
-
-    row = connection.execute("SELECT * FROM requests WHERE id = ?", (request_id,)).fetchone()
     result = _request_from_row(row)
     result["was_created"] = True
     return result

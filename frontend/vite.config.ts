@@ -15,6 +15,14 @@ export default defineConfig(({ mode }) => {
   const target = env.SORALINK_BACKEND_URL || "http://127.0.0.1:5001"
   const host = process.env.FIGMA_DEV_SERVER_HOST || env.SORALINK_VITE_HOST || "127.0.0.1"
   const port = Number(process.env.PORT || env.SORALINK_VITE_PORT || "3000")
+  const certPath = env.SORALINK_VITE_TLS_CERT
+  const keyPath = env.SORALINK_VITE_TLS_KEY
+  if (Boolean(certPath) !== Boolean(keyPath)) {
+    throw new Error("Set both SORALINK_VITE_TLS_CERT and SORALINK_VITE_TLS_KEY for local HTTPS.")
+  }
+  const https = certPath && keyPath
+    ? { cert: fs.readFileSync(certPath), key: fs.readFileSync(keyPath) }
+    : undefined
   const proxy = {
     "/api": { target, changeOrigin: true },
     "/socket.io": { target, changeOrigin: true, ws: true },
@@ -45,12 +53,13 @@ export default defineConfig(({ mode }) => {
     server: {
       host,
       port,
+      https,
       strictPort: true,
       allowedHosts: process.env.FIGMA_DEV_SERVER_HOST ? true : undefined,
       proxy,
       watch: { ignored: ["**/.figma/**"] },
     },
-    preview: { host, port, strictPort: true, proxy },
+    preview: { host, port, https, strictPort: true, proxy },
   }
 })
 

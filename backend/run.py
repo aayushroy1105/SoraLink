@@ -3,7 +3,6 @@
 from pathlib import Path
 
 from dotenv import load_dotenv
-from werkzeug.serving import is_running_from_reloader
 
 from soralink import create_app
 
@@ -14,10 +13,6 @@ if __name__ == "__main__":
     from soralink.realtime import socketio
 
     app = create_app()
-    if not app.config["DEBUG"] or is_running_from_reloader():
-        from soralink.ai.pipelines.voice import init_ai_models
-
-        init_ai_models()
     socketio.run(
         app,
         host=app.config["HOST"],

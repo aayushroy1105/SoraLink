@@ -29,6 +29,21 @@ import {
   Layers,
 } from "lucide-react"
 import { playSoftTap, playCabinChime } from "../utils/audio"
+import { api } from "../services/api"
+
+type AnnouncementRecording = {
+  abort: AbortController
+  stream?: MediaStream
+  recorder?: MediaRecorder
+  timer?: number
+  deadline?: number
+}
+
+function releaseMicrophone(recording: AnnouncementRecording) {
+  window.clearInterval(recording.timer)
+  window.clearTimeout(recording.deadline)
+  recording.stream?.getTracks().forEach(track => track.stop())
+}
 
 interface CrewDashboardProps {
   currentLanguage: Language
@@ -84,7 +99,10 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
   const [selectedDuration, setSelectedDuration] = useState<number>(180)
 
   // Voice Recording Form state
-  const [isRecording, setIsRecording] = useState<boolean>(false)
+  const [recordingPhase, setRecordingPhase] = useState<"idle" | "starting" | "recording" | "transcribing">("idle")
+  const [recordingError, setRecordingError] = useState("")
+  const isRecording = recordingPhase === "recording"
+  const recordingBusy = recordingPhase !== "idle"
   const [recordTimerSeconds, setRecordTimerSeconds] = useState<number>(0)
   const [customText, setCustomText] = useState<string>("")
   const [customCategory, setCustomCategory] = useState<string>("SAFETY")
@@ -92,10 +110,21 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
   const [previewTab, setPreviewTab] = useState<Language>(currentLanguage)
   const [isTestingAudio, setIsTestingAudio] = useState<boolean>(false)
 
-  const mediaRecorderRef = React.useRef<MediaRecorder | null>(null)
-  const audioStreamRef = React.useRef<MediaStream | null>(null)
-  const recognitionRef = React.useRef<any>(null)
-  const timerIntervalRef = React.useRef<any>(null)
+  const recordingRef = React.useRef<AnnouncementRecording | null>(null)
+  const recordingMode = paMode === "record" && !activeBroadcast
+
+  useEffect(() => {
+    setRecordingPhase("idle")
+    setRecordingError("")
+    return () => {
+      const recording = recordingRef.current
+      if (!recording) return
+      recordingRef.current = null
+      recording.abort.abort()
+      if (recording.recorder?.state === "recording") recording.recorder.stop()
+      releaseMicrophone(recording)
+    }
+  }, [recordingMode])
 
   // Reply Modal state
   const [replyTargetRequest, setReplyTargetRequest] =
@@ -173,94 +202,91 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
     onStartBroadcast(selectedPaCardId, selectedDuration)
   }
 
-  const startVoiceRecording = async () => {
+  const stopVoiceRecording = () => {
+    const recording = recordingRef.current
+    if (!recording) return
     playSoftTap()
-    setIsRecording(true)
-    setRecordTimerSeconds(0)
-
-    if (timerIntervalRef.current) clearInterval(timerIntervalRef.current)
-    timerIntervalRef.current = setInterval(() => {
-      setRecordTimerSeconds((prev) => prev + 1)
-    }, 1000)
-
-    try {
-      if (typeof navigator !== "undefined" && navigator.mediaDevices) {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-        audioStreamRef.current = stream
-        const rec = new MediaRecorder(stream)
-        mediaRecorderRef.current = rec
-        rec.start()
-      }
-    } catch (e) {
-      console.warn("Microphone access unavailable or denied:", e)
+    if (recording.recorder?.state === "recording") {
+      setRecordingPhase("transcribing")
+      recording.recorder.stop()
+    } else if (!recording.recorder) {
+      recordingRef.current = null
+      recording.abort.abort()
+      setRecordingPhase("idle")
+    } else {
+      return
     }
-
-    const SpeechRecognition =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
-    if (SpeechRecognition) {
-      try {
-        const recognition = new SpeechRecognition()
-        recognition.continuous = true
-        recognition.interimResults = true
-        const langMap: Record<Language, string> = {
-          ja: "ja-JP",
-          zh: "zh-TW",
-          hi: "hi-IN",
-          ta: "ta-IN",
-          mr: "mr-IN",
-          en: "en-US",
-        }
-        recognition.lang = langMap[currentLanguage] || "en-US"
-        recognition.onresult = (e: any) => {
-          let fullText = ""
-          for (let i = 0; i < e.results.length; i++) {
-            fullText += e.results[i][0].transcript + " "
-          }
-          if (fullText.trim()) {
-            setCustomText(fullText.trim())
-          }
-        }
-        recognition.start()
-        recognitionRef.current = recognition
-      } catch (e) {
-        console.warn("SpeechRecognition init error:", e)
-      }
-    }
+    releaseMicrophone(recording)
   }
 
-  const stopVoiceRecording = () => {
+  const startVoiceRecording = async () => {
+    if (recordingRef.current) return
     playSoftTap()
-    setIsRecording(false)
-    if (timerIntervalRef.current) {
-      clearInterval(timerIntervalRef.current)
-      timerIntervalRef.current = null
-    }
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
-      try {
-        mediaRecorderRef.current.stop()
-      } catch {}
-    }
-    if (audioStreamRef.current) {
-      audioStreamRef.current.getTracks().forEach((track) => track.stop())
-      audioStreamRef.current = null
-    }
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop()
-      } catch {}
-      recognitionRef.current = null
+    setRecordingError("")
+    setRecordTimerSeconds(0)
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setRecordingError("Microphone recording is unavailable. Use HTTPS or localhost, or type the announcement.")
+      return
     }
 
-    // If speech recognition was not supported in this browser or no speech was transcribed,
-    // supply a reliable pre-set announcement so the announcement is ready immediately.
-    setCustomText((prev) => {
-      if (prev && prev.trim()) return prev
-      return currentLanguage === "ja"
-        ? "客室乗務員より機内アナウンスをお伝えいたします。"
-        : currentLanguage === "hi"
-          ? "केबिन क्रू की ओर से विशेष घोषणा।"
-          : "Attention passengers, special announcement from the flight crew."
-    })
+    const recording: AnnouncementRecording = { abort: new AbortController() }
+    recordingRef.current = recording
+    setRecordingPhase("starting")
+
+    function finish(error = "") {
+      releaseMicrophone(recording)
+      if (recordingRef.current !== recording) return
+      recordingRef.current = null
+      setRecordingPhase("idle")
+      setRecordingError(error)
+    }
+
+    try {
+      recording.stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      if (recordingRef.current !== recording) {
+        releaseMicrophone(recording)
+        return
+      }
+      const recorder = new MediaRecorder(recording.stream)
+      recording.recorder = recorder
+      const chunks: Blob[] = []
+      recorder.ondataavailable = event => {
+        if (event.data.size) chunks.push(event.data)
+      }
+      recorder.onerror = () => finish("Recording failed. Try again or type the announcement.")
+      recorder.onstop = async () => {
+        releaseMicrophone(recording)
+        if (recordingRef.current !== recording) return
+        if (!chunks.length) {
+          finish("No audio was recorded. Try again or type the announcement.")
+          return
+        }
+        setRecordingPhase("transcribing")
+        const audio = new Blob(chunks, { type: recorder.mimeType || chunks[0].type })
+        recording.deadline = window.setTimeout(() => recording.abort.abort(), 45000)
+        try {
+          const { transcript } = await api.transcribeAnnouncement(audio, recording.abort.signal)
+          if (recordingRef.current === recording) setCustomText(transcript)
+          finish()
+        } catch (error) {
+          const message = recording.abort.signal.aborted
+            ? "Local transcription timed out. Try again or type the announcement."
+            : error instanceof TypeError
+              ? "Could not reach the local server. Check the cabin Wi-Fi or type the announcement."
+              : error instanceof Error ? error.message : "The recording could not be transcribed."
+          finish(message)
+        }
+      }
+      recorder.start()
+      setRecordingPhase("recording")
+      recording.timer = window.setInterval(() => setRecordTimerSeconds(seconds => seconds + 1), 1000)
+      // Leave room for container timing and the shared model's 20-second limit.
+      recording.deadline = window.setTimeout(stopVoiceRecording, 19000)
+    } catch (error) {
+      finish(error instanceof DOMException && ["NotAllowedError", "SecurityError"].includes(error.name)
+        ? "Microphone access was denied. Allow access or type the announcement."
+        : "Could not start the microphone. Try again or type the announcement.")
+    }
   }
 
   const handleTestAudio = (text: string, lang: Language) => {
@@ -291,18 +317,9 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
 
   const handleCustomBroadcastSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    if (isRecording) {
-      stopVoiceRecording()
-    }
+    const effectiveText = customText.trim()
+    if (recordingRef.current || !effectiveText) return
     playCabinChime()
-
-    const effectiveText = (customText && customText.trim()) || (
-      currentLanguage === "ja"
-        ? "客室乗務員より機内アナウンスをお伝えいたします。"
-        : currentLanguage === "hi"
-          ? "केबिन क्रू की ओर से विशेष घोषणा।"
-          : "Attention passengers, special announcement from the flight crew."
-    )
 
     const translation = generateMultilingualAnnouncement(effectiveText, customCategory)
     const payload = {
@@ -318,7 +335,8 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
     }
   }
 
-  const currentTranslations = generateMultilingualAnnouncement(customText, customCategory)
+  const currentTranslations = customText.trim() ? generateMultilingualAnnouncement(customText, customCategory) : null
+  const previewText = currentTranslations?.[`text_${previewTab}`]
 
   const getBroadcastTitle = (b: PABroadcast) => {
     switch (currentLanguage) {
@@ -465,7 +483,7 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    if (isRecording) {
+                    if (isRecording || recordingPhase === "starting") {
                       stopVoiceRecording()
                     } else {
                       startVoiceRecording()
@@ -476,7 +494,8 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
                       ? "bg-red-600 text-white animate-pulse ring-4 ring-red-200"
                       : "bg-[#C8102E] hover:bg-[#B00E28] text-white hover:scale-105 active:scale-95"
                   }`}
-                  aria-label={isRecording ? "Stop Recording" : "Start Recording"}
+                  disabled={recordingPhase === "transcribing"}
+                  aria-label={recordingPhase === "starting" ? "Cancel microphone access" : isRecording ? "Stop Recording" : "Start Recording"}
                 >
                   {isRecording ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
                 </button>
@@ -502,12 +521,12 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-[#5F6368] mt-0.5">
-                    {currentLanguage === "ja"
-                      ? "話した内容が自動でテキスト化され、6言語（日・英・中・ヒ・タ・マ）に即時翻訳されます。"
-                      : currentLanguage === "hi"
-                        ? "आपकी आवाज़ स्वचालित रूप से 6 भाषाओं (अंग्रेज़ी, जापानी, हिंदी, चीनी, तमिल, मराठी) में अनुवादित होगी।"
-                        : "Speech is automatically transcribed and translated into all 6 languages (EN, JA, ZH, HI, TA, MR)."}
+                  <p className="text-xs text-[#5F6368] mt-0.5" role={recordingError ? "alert" : "status"}>
+                    {recordingError || (recordingPhase === "starting" ? "Waiting for microphone access…"
+                      : recordingPhase === "transcribing" ? "Transcribing on the cabin server…"
+                      : currentLanguage === "ja" ? "最大19秒録音できます。送信前に文字起こしを確認してください。"
+                      : currentLanguage === "hi" ? "19 सेकंड तक रिकॉर्ड करें। प्रसारण से पहले लिखित घोषणा की समीक्षा करें।"
+                      : "Record up to 19 seconds. Review the transcript before broadcasting.")}
                   </p>
                 </div>
               </div>
@@ -541,6 +560,7 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
               </div>
               <textarea
                 value={customText}
+                disabled={recordingPhase === "transcribing"}
                 onChange={(e) => setCustomText(e.target.value)}
                 placeholder={
                   currentLanguage === "ja"
@@ -651,7 +671,7 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
                       key={lng}
                       type="button"
                       onClick={() => setPreviewTab(lng)}
-                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase transition-all cursor-pointer ${
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase transition-all cursor-pointer max-sm:min-h-9 max-sm:min-w-8 ${
                         previewTab === lng
                           ? "bg-[#C8102E] text-white shadow-2xs"
                           : "bg-white text-[#5F6368] hover:text-[#202124] border border-[#202124]/10"
@@ -671,54 +691,19 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
                       {previewTab.toUpperCase()}
                     </span>
                     <span className="font-bold text-xs text-[#202124] truncate">
-                      {previewTab === "ja"
-                        ? currentTranslations.title_ja
-                        : previewTab === "zh"
-                          ? currentTranslations.title_zh
-                          : previewTab === "hi"
-                            ? currentTranslations.title_hi
-                            : previewTab === "ta"
-                              ? currentTranslations.title_ta
-                              : previewTab === "mr"
-                                ? currentTranslations.title_mr
-                                : currentTranslations.title_en}
+                      {currentTranslations?.[`title_${previewTab}`]}
                     </span>
                   </div>
                   <p className="text-xs text-[#5F6368] mt-1 italic">
-                    “
-                    {previewTab === "ja"
-                      ? currentTranslations.text_ja
-                      : previewTab === "zh"
-                        ? currentTranslations.text_zh
-                        : previewTab === "hi"
-                          ? currentTranslations.text_hi
-                          : previewTab === "ta"
-                            ? currentTranslations.text_ta
-                            : previewTab === "mr"
-                              ? currentTranslations.text_mr
-                              : currentTranslations.text_en}
-                    ”
+                    {previewText ? `“${previewText}”` : "Record or type an announcement to preview it."}
                   </p>
                 </div>
 
                 {/* Audio TTS Test button */}
                 <button
                   type="button"
-                  onClick={() => {
-                    const textToTest =
-                      previewTab === "ja"
-                        ? currentTranslations.text_ja
-                        : previewTab === "zh"
-                          ? currentTranslations.text_zh
-                          : previewTab === "hi"
-                            ? currentTranslations.text_hi
-                            : previewTab === "ta"
-                              ? currentTranslations.text_ta
-                              : previewTab === "mr"
-                                ? currentTranslations.text_mr
-                                : currentTranslations.text_en
-                    handleTestAudio(textToTest, previewTab)
-                  }}
+                  disabled={!previewText && !isTestingAudio}
+                  onClick={() => handleTestAudio(previewText || "", previewTab)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all shrink-0 flex items-center gap-1.5 cursor-pointer ${
                     isTestingAudio
                       ? "bg-[#C8102E] text-white animate-pulse"
@@ -752,6 +737,7 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
 
               <button
                 type="submit"
+                disabled={recordingBusy || !customText.trim()}
                 className="min-h-11 px-5 rounded-xl bg-[#C8102E] hover:bg-[#B00E28] active:bg-[#8F0A20] text-white text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-1.5 active:scale-[0.98] cursor-pointer"
               >
                 <Radio className="w-3.5 h-3.5" />

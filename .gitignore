@@ -10,7 +10,6 @@ certs/
 
 # Dependency installs, builds, and tool caches
 .venv/
-.venv-ai/
 venv/
 node_modules/
 dist/
@@ -50,11 +49,9 @@ logs/
 *.sqlite3-shm
 *.sqlite3-journal
 
-# Local model exports
-/models/setfit/*
-!/models/setfit/.gitkeep
-/models/whisper/*
-!/models/whisper/.gitkeep
+# Local model exports and reports
+/models/*
+!/models/README.md
 
 # Local tooling and recovery artifacts
 .codegraph/
@@ -66,3 +63,6 @@ logs/
 /.plugins/
 /.opencode-skills/
 /frontend/.figma/design-context/
+
+# Local Python AI environment
+.venv-ai/

@@ -84,9 +84,9 @@ export const Header: React.FC<HeaderProps> = ({
             />
           </div>
 
-          {/* Seat indicator on passenger screens (hidden below 380px to preserve spacing) */}
+          {/* Keep enough room for the adjacent controls on narrow screens. */}
           {!isCrewScreen && seatLabel && (
-            <div className="hidden min-[380px]:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white border border-[#202124]/10 text-xs font-semibold text-[#202124] shadow-2xs">
+            <div className="hidden min-[400px]:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white border border-[#202124]/10 text-xs font-semibold text-[#202124] shadow-2xs">
               <span className="text-[10px] text-[#80868B] uppercase">Seat</span>
               <span>{seatLabel}</span>
             </div>
@@ -94,7 +94,7 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Crew badge indicator on crew screens */}
           {isCrewScreen && (
-            <span className="hidden min-[380px]:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#202124] text-white text-[10px] font-bold tracking-wider">
+            <span className="hidden min-[400px]:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#202124] text-white text-[10px] font-bold tracking-wider">
               <ShieldCheck className="w-3 h-3 text-[#C8102E]" />
               <span>CREW</span>
             </span>
@@ -185,7 +185,7 @@ export const Header: React.FC<HeaderProps> = ({
                 aria-label={t.actions.logout}
               >
                 <LogOut className="w-3.5 h-3.5 shrink-0" />
-                <span className="text-xs font-semibold">
+                <span className="hidden text-xs font-semibold sm:inline">
                   {t.actions.logout}
                 </span>
               </button>

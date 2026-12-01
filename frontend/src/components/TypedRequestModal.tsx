@@ -25,7 +25,7 @@ export const TypedRequestModal: React.FC<TypedRequestModalProps> = ({
   onSubmit,
 }) => {
   const [selectedCategory, setSelectedCategory] =
-    useState<RequestCategory | null>(null)
+    useState<RequestCategory>("water_request")
   const [typedNotes, setTypedNotes] = useState("")
 
   if (!isOpen) return null
@@ -34,7 +34,6 @@ export const TypedRequestModal: React.FC<TypedRequestModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    if (!selectedCategory) return
     playCabinChime()
     const display = getIntentDisplay(selectedCategory, currentLanguage)
 
@@ -44,13 +43,6 @@ export const TypedRequestModal: React.FC<TypedRequestModalProps> = ({
       notes: typedNotes.trim(),
       attributes: {},
     })
-    setTypedNotes("")
-    setSelectedCategory(null)
-    onClose()
-  }
-
-  const cancel = () => {
-    setSelectedCategory(null)
     setTypedNotes("")
     onClose()
   }
@@ -96,7 +88,7 @@ export const TypedRequestModal: React.FC<TypedRequestModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#202124]/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200">
-      <div className="absolute inset-0" onClick={cancel} />
+      <div className="absolute inset-0" onClick={onClose} />
 
       <div className="relative w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-[#202124]/10 overflow-hidden z-10 animate-in slide-in-from-bottom-6 sm:zoom-in-95 duration-200 max-h-[92dvh] flex flex-col">
         <div className="px-5 py-4 border-b border-[#202124]/[0.08] flex items-center justify-between bg-[#FAF8F3]">
@@ -116,7 +108,7 @@ export const TypedRequestModal: React.FC<TypedRequestModalProps> = ({
           <button
             onClick={() => {
               playSoftTap()
-              cancel()
+              onClose()
             }}
             className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-full text-[#5F6368] hover:text-[#202124] hover:bg-[#EDE8DE]/60 transition-colors cursor-pointer"
           >
@@ -138,7 +130,6 @@ export const TypedRequestModal: React.FC<TypedRequestModalProps> = ({
                   <button
                     key={cat}
                     type="button"
-                    aria-pressed={isSelected}
                     onClick={() => {
                       playSoftTap()
                       setSelectedCategory(cat)
@@ -195,7 +186,7 @@ export const TypedRequestModal: React.FC<TypedRequestModalProps> = ({
               type="button"
               onClick={() => {
                 playSoftTap()
-                cancel()
+                onClose()
               }}
               className="w-1/3 min-h-12 px-4 rounded-xl border border-[#202124]/15 font-semibold text-xs text-[#202124] hover:bg-stone-50 transition-colors cursor-pointer"
             >
@@ -203,11 +194,10 @@ export const TypedRequestModal: React.FC<TypedRequestModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={!selectedCategory}
-              className="w-2/3 min-h-12 px-4 rounded-xl bg-[#202124] hover:bg-black text-white font-semibold text-xs tracking-wide shadow-md transition-all active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+              className="w-2/3 min-h-12 px-4 rounded-xl bg-[#202124] hover:bg-black text-white font-semibold text-xs tracking-wide shadow-md transition-all active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer"
             >
               <Send className="w-3.5 h-3.5" />
-              <span>{t.actions.sendRequest}{selectedCategory ? " · " + getIntentDisplay(selectedCategory, currentLanguage).label : ""}</span>
+              <span>{t.actions.sendRequest}</span>
             </button>
           </div>
         </form>

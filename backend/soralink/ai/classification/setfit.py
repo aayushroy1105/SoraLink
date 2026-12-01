@@ -15,7 +15,6 @@ Public interface used by ``voice.py`` and the backend:
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import threading
@@ -37,7 +36,7 @@ from ..interfaces import ClassificationResult, IntentCandidate, ModelStatus, Voi
 DEFAULT_CLASSIFIER_DIR = MODELS_DIR / "setfit"
 
 #: Thresholds (overridable through the environment / ``.env``).
-DEFAULT_SUGGESTED_THRESHOLD = 0.60
+DEFAULT_SUGGESTED_THRESHOLD = 0.50  # calibrated by scripts/models/train_classifier.py
 DEFAULT_MARGIN_THRESHOLD = 0.05
 DEFAULT_UNRELIABLE_THRESHOLD = 0.35
 #: An URGENT intent at or above this score is never dropped from the preview.
@@ -419,7 +418,6 @@ def init_classifier(force: bool = False) -> bool:
             return True
         _STATE.model = None
         _STATE.labels = []
-        _STATE.device = None
         _STATE.load_error = None
 
         model_dir = _classifier_dir()
@@ -430,17 +428,10 @@ def init_classifier(force: bool = False) -> bool:
         try:
             from setfit import SetFitModel
 
-            device = _detect_device()
-            options = {"local_files_only": True, "trust_remote_code": False}
-            try:
-                model = SetFitModel.from_pretrained(str(model_dir), device=device, **options)
-                if device == "mps":
-                    model.predict_proba(["Could I have some water?"])
-            except Exception:
-                if device == "cpu":
-                    raise
-                model = SetFitModel.from_pretrained(str(model_dir), device="cpu", **options)
-
+            model = SetFitModel.from_pretrained(
+                str(model_dir),
+                local_files_only=True,
+            )
             labels = probability_labels(model)
             if sorted(labels) != sorted(REQUIRED_INTENT_IDS):
                 raise ValueError(
@@ -448,15 +439,18 @@ def init_classifier(force: bool = False) -> bool:
                     f"({len(labels)} labels)"
                 )
 
-            manifest = model_dir / "intent_labels.json"
-            if manifest.is_file():
-                expected = json.loads(manifest.read_text(encoding="utf-8"))["probability_column_order"]
-                if labels != expected:
-                    raise ValueError("classifier probability columns do not match the export manifest")
+            device = _detect_device()
+            if device != "cpu" and hasattr(model, "to"):
+                try:
+                    model.to(device)
+                except Exception:
+                    device = "cpu"
+            elif device != "cpu":
+                device = "cpu"
 
             _STATE.model = model
             _STATE.labels = labels
-            _STATE.device = str(model.device)
+            _STATE.device = device
             return True
         except Exception as exc:  # pragma: no cover - depends on local weights
             _STATE.model = None

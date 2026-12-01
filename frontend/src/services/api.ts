@@ -14,7 +14,8 @@ export interface ApiResponse<T = any> {
 
 async function request<T = any>(
   path: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  retryCrewSession = true,
 ): Promise<T> {
   const headers = new Headers(options.headers || {})
   if (!(options.body instanceof FormData) && !headers.has("Content-Type")) {
@@ -49,7 +50,7 @@ async function request<T = any>(
   })
 
   // Automatic session recovery for crew routes if 401 or 403 occurs
-  if (isCrewPath && (res.status === 401 || res.status === 403) && !(options as any)?._retried) {
+  if (retryCrewSession && isCrewPath && (res.status === 401 || res.status === 403) && !(options as any)?._retried) {
     try {
       const crewLoginRes = await fetch("/api/auth/crew", {
         method: "POST",
@@ -74,8 +75,7 @@ async function request<T = any>(
   }
 
   // Automatic session recovery for passenger routes if 401 or 403 occurs
-  if (isPassengerPath && !path.startsWith("/api/voice_request") &&
-      (res.status === 401 || res.status === 403) && !(options as any)?._retried) {
+  if (isPassengerPath && (res.status === 401 || res.status === 403) && !(options as any)?._retried) {
     try {
       const seat = (typeof localStorage !== "undefined" && localStorage.getItem("soralink_passenger_seat")) || "18A"
       const demoCode = seat === "18A" ? "0000" : (seat === "12A" ? "DEMO-12A" : "DEMO-32D")
@@ -131,26 +131,6 @@ async function request<T = any>(
   }
 
   return json.data as T
-}
-
-type VoicePreview = {
-  preview_id: string
-  transcript: string
-  language: string | null
-  intent_id: string | null
-  confidence: number
-  needs_confirmation: boolean
-  alternatives: Array<{
-    intent_id: string
-    label: string
-    priority: string
-    confidence: number
-  }>
-  outcome: "SUGGESTED" | "REQUIRES_CHOICE" | "UNRELIABLE"
-  attributes: Record<string, string>
-  candidates: Array<{ intent_id: string; score: number }>
-  requires_choice: boolean
-  allow_none_of_these: boolean
 }
 
 export const api = {
@@ -282,34 +262,31 @@ export const api = {
     const formData = new FormData()
     formData.append("audio", audioBlob, filename)
 
-    return request<VoicePreview>("/api/voice_request", {
+    return request<{
+      preview_id: string
+      transcript: string
+      language?: string
+      intent_id?: string
+      confidence: number
+      needs_confirmation: boolean
+      alternatives: Array<{
+        intent_id: string
+        label: string
+        priority: string
+        confidence: number
+      }>
+      outcome: "SUGGESTED" | "REQUIRES_CHOICE" | "UNRELIABLE"
+      attributes: Record<string, string>
+      candidates: Array<{ intent_id: string; score: number }>
+      requires_choice: boolean
+      allow_none_of_these: boolean
+    }>("/api/voice_request", {
       method: "POST",
       body: formData,
     })
   },
 
-  async reclassifyVoiceRequest(preview_id: string, transcript: string) {
-    return request<VoicePreview>("/api/voice_request/reclassify", {
-      method: "POST",
-      body: JSON.stringify({ preview_id, transcript }),
-    })
-  },
-
-  async selectVoiceChoice(preview_id: string, intent_id: string, transcript: string, action: "choose" | "accept_suggestion") {
-    return request<{ selection_id: string }>("/api/voice_request/select", {
-      method: "POST",
-      body: JSON.stringify({ preview_id, intent_id, transcript, action }),
-    })
-  },
-
-  async invalidateVoiceRequest(preview_id: string) {
-    return request<{ invalidated: boolean }>("/api/voice_request/invalidate", {
-      method: "POST",
-      body: JSON.stringify({ preview_id }),
-    })
-  },
-
-  async confirmVoiceRequest(preview_id: string, intent_id: string, transcript: string, selection_id: string) {
+  async confirmVoiceRequest(preview_id: string, intent_id: string) {
     return request<{
       request_id: string
       id: string
@@ -319,11 +296,12 @@ export const api = {
       priority: string
       created_at: number
       request: any
-      confirmation_source: "voice"
     }>("/api/voice_request/confirm", {
       method: "POST",
-      signal: AbortSignal.timeout(10000),
-      body: JSON.stringify({ preview_id, intent_id, transcript, selection_id }),
+      body: JSON.stringify({
+        preview_id,
+        intent_id,
+      }),
     })
   },
 
@@ -410,6 +388,16 @@ export const api = {
         duration_seconds: duration_seconds || 180,
       }),
     })
+  },
+
+  async transcribeAnnouncement(audio: Blob, signal: AbortSignal) {
+    const form = new FormData()
+    form.append("audio", audio)
+    return request<{ transcript: string }>("/api/crew/pa/transcribe", {
+      method: "POST",
+      body: form,
+      signal,
+    }, false)
   },
 
   async createVoiceBroadcast(data: {

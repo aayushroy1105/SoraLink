@@ -276,7 +276,7 @@ export const RequestModal: React.FC<RequestModalProps> = ({
               className="w-2/3 min-h-12 px-4 rounded-xl bg-[#C8102E] hover:bg-[#B00E28] active:bg-[#8F0A20] text-white font-semibold text-xs tracking-wide shadow-md transition-all active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer"
             >
               <Send className="w-3.5 h-3.5" />
-              <span>{t.actions.sendRequest} · {categoryInfo.label}</span>
+              <span>{t.actions.sendRequest}</span>
             </button>
           </div>
         </form>

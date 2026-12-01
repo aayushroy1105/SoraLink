@@ -250,30 +250,34 @@ export default function App() {
     return () => clearInterval(timer)
   }, [currentScreen])
 
-  const refreshPassengerRequests = useCallback(() => {
-    api.getPassengerState()
-      .then((state) => {
-        if (state.requests) {
-          const serverMapped = state.requests.map(mapBackendRequest)
-          const serverIds = new Set(serverMapped.map(request => request.id))
-          setRequests(prev => [
-            ...prev.filter(request => request.id.startsWith("req_") && !serverIds.has(request.id)),
-            ...serverMapped,
-          ])
-        }
-        if (state.active_broadcasts) {
-          setActiveBroadcast(state.active_broadcasts.length ? mapBackendBroadcast(state.active_broadcasts[0]) : null)
-        }
-      })
-      .catch(() => {})
-  }, [])
-
+  // Heartbeat polling for passenger requests to ensure zero state divergence after login/reconnect
   useEffect(() => {
     if (currentScreen !== "passenger-home") return
-    refreshPassengerRequests()
-    const timer = setInterval(refreshPassengerRequests, 2500)
+
+    const fetchPassengerQueue = () => {
+      api.getPassengerState()
+        .then((state) => {
+          if (state.requests) {
+            setRequests((prev) => {
+              const serverMapped = state.requests.map(mapBackendRequest)
+              const serverIds = new Set(serverMapped.map((r: any) => r.id))
+              const optimistic = prev.filter((r) => r.id.startsWith("req_") && !serverIds.has(r.id))
+              return [...optimistic, ...serverMapped]
+            })
+          }
+          if (state.active_broadcasts && state.active_broadcasts.length > 0) {
+            setActiveBroadcast(mapBackendBroadcast(state.active_broadcasts[0]))
+          } else if (state.active_broadcasts && state.active_broadcasts.length === 0) {
+            setActiveBroadcast(null)
+          }
+        })
+        .catch(() => {})
+    }
+
+    fetchPassengerQueue()
+    const timer = setInterval(fetchPassengerQueue, 2500)
     return () => clearInterval(timer)
-  }, [currentScreen, passengerSeat, refreshPassengerRequests])
+  }, [currentScreen, passengerSeat])
 
   // Sync passenger seat
   useEffect(() => {
@@ -694,7 +698,6 @@ export default function App() {
           myRequests={myRequests}
           handleCancelRequest={handleCancelRequest}
           handleCreateRequest={handleCreateRequest}
-          refreshRequests={refreshPassengerRequests}
         />
       )}
     </div>

@@ -16,7 +16,10 @@ Covers:
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from typing import Any
+
 import pytest
 from flask.testing import FlaskClient
 
@@ -268,6 +271,27 @@ def test_passenger_identity_and_seat_spoofing_prevented(client: FlaskClient):
         assert row["status"] == "PENDING"
     finally:
         conn.close()
+
+
+def test_simultaneous_passenger_requests(app: Any):
+    clients = [app.test_client() for _ in range(3)]
+    seats = ["12A", "12B", "12C"]
+    for client, seat in zip(clients, seats):
+        _login_passenger(client, seat, f"DEMO-{seat}")
+
+    start = Barrier(len(clients))
+
+    def submit(client):
+        start.wait(timeout=5)
+        return client.post("/api/requests", json={"intent_id": "water_request"})
+
+    with ThreadPoolExecutor(max_workers=len(clients)) as pool:
+        responses = list(pool.map(submit, clients))
+
+    assert [response.status_code for response in responses] == [201, 201, 201]
+    for client, seat in zip(clients, seats):
+        items = client.get("/api/passenger/state").json["data"]["requests"]
+        assert [item["seat_label"] for item in items] == [seat]
 
 
 def test_cross_passenger_isolation(app: Any):

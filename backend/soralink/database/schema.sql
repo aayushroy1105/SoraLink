@@ -145,25 +145,6 @@ CREATE TABLE IF NOT EXISTS voice_previews (
 CREATE INDEX IF NOT EXISTS idx_voice_previews_expiry
     ON voice_previews(expires_at_ms);
 
-CREATE TABLE IF NOT EXISTS voice_preview_selections (
-    id TEXT PRIMARY KEY,
-    preview_id TEXT NOT NULL REFERENCES voice_previews(id) ON DELETE CASCADE,
-    intent_id TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS voice_preview_revisions (
-    source_preview_id TEXT PRIMARY KEY NOT NULL REFERENCES voice_previews(id) ON DELETE CASCADE,
-    replacement_preview_id TEXT NOT NULL UNIQUE REFERENCES voice_previews(id) ON DELETE CASCADE,
-    response_json TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS voice_confirmation_receipts (
-    preview_id TEXT PRIMARY KEY REFERENCES voice_previews(id),
-    intent_id TEXT NOT NULL,
-    request_id TEXT NOT NULL REFERENCES requests(id),
-    request_snapshot_json TEXT NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS active_broadcasts (
     id                    TEXT PRIMARY KEY,
     pa_card_id            TEXT,

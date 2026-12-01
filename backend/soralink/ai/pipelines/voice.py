@@ -27,12 +27,6 @@ def init_ai_models(force: bool = False) -> ModelReadiness:
 _LAST_PREVIEW_META: dict[str, Any] = {}
 
 
-def process_edited_transcript(transcript: str) -> VoicePipelineResult:
-    with whisper.inference_slot():
-        result = setfit.classify_text(transcript)
-        return {**result, "transcript": transcript, "language": None}
-
-
 def process_voice_preview(
     audio_bytes: bytes,
     mime_type: str,
@@ -51,7 +45,7 @@ def process_voice_preview(
             device=speech.device,
         )
         return {
-            "transcript": speech.transcript,
+            "transcript": result["transcript"],
             "language": speech.language,
             "suggested_intent": result["suggested_intent"],
             "attributes": result["attributes"],

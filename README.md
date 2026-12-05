@@ -1,13 +1,13 @@
 # SoraLink 空連
 ### Bringing passengers and cabin crew closer, even without the internet.
 
-SoraLink is an offline-first in-flight communication platform that helps airline passengers communicate with cabin crew without relying on an internet connection.
+SoraLink is an offline-first portfolio prototype for passenger requests and cabin announcements over a local Wi-Fi network.
 
 Passengers can speak, type, or select a service request from their device. Cabin crew receive those requests through a central dashboard, where they can review, prioritise, acknowledge and respond to them.
 
 The idea is straightforward: **make asking for help during a flight easier, regardless of language or connectivity.**
 
-SoraLink runs on a local server connected to the aircraft's Wi-Fi network. Passengers and crew access the application from their own devices, while requests, notifications and AI processing remain within the local network.
+In the demo, passengers and crew open the application on devices connected to the same Wi-Fi network. A local server handles requests, notifications, and AI inference.
 
 ---
 
@@ -21,19 +21,23 @@ SoraLink runs on a local server connected to the aircraft's Wi-Fi network. Passe
 - Have spoken requests transcribed and interpreted locally.
 - Review and edit the transcript before sending.
 - Confirm the intended request before it reaches the crew.
-- Follow request progress and read crew responses.
+- Follow request progress and read crew responses. Cancel pending, unassigned requests.
 - Receive cabin announcements on the passenger interface.
 
 ### Cabin crew experience
 
 - Access a dedicated crew dashboard.
-- View incoming passenger requests in one place.
+- View incoming requests in a shared queue and select seats on a simulated 192-seat cabin map.
 - Identify urgent requests and prioritise the queue.
 - Acknowledge and complete requests.
 - Send responses to individual passengers.
 - Record announcements using a microphone.
 - Review automatically transcribed announcement text before broadcasting.
 - Broadcast approved announcement cards.
+
+### Languages
+
+The interface and approved content support English, Japanese, Traditional Chinese, Hindi, Tamil, and Marathi. Browser playback depends on an installed local voice for the selected language.
 
 ### Local AI processing
 
@@ -44,7 +48,7 @@ SoraLink uses two locally hosted AI models:
 
 Passengers review voice-generated requests before submission. Uncertain or potentially urgent suggestions require deliberate selection rather than being treated as confirmed requests.
 
-The models run on the onboard server, not through an external AI API.
+Both models load from local files on the SoraLink server. The application does not use an external AI API for inference.
 
 ---
 
@@ -52,11 +56,9 @@ The models run on the onboard server, not through an external AI API.
 
 Internet connectivity should not determine whether a passenger can ask for assistance.
 
-SoraLink is designed around a local Wi-Fi network and an onboard server. The server hosts the application, handles communication between devices, stores request information and runs the AI models.
+Once dependencies and model exports are installed, the server hosts the application, handles communication between devices, stores requests, and runs the models over local Wi-Fi.
 
-The internet uplink can be disconnected without interrupting the intended core workflow.
-
-This is the central idea behind the project.
+Core workflows require access to the cabin server. Chrome tests blocked external browser requests while exercising local inference and request delivery. Physical WAN-disconnected testing remains on the checklist.
 
 ## How it works
 
@@ -64,8 +66,8 @@ This is the central idea behind the project.
 flowchart TD
     P[Passenger Device]
     C[Crew Device]
-    W[Aircraft Local Wi-Fi]
-    S[Onboard SoraLink Server]
+    W[Local Wi-Fi]
+    S[Vite frontend and local proxy]
 
     P --> W
     C --> W
@@ -83,7 +85,7 @@ flowchart TD
     RT --> C
 ```
 
-The passenger and crew applications share the same backend. Flask handles requests and authentication, SQLite stores application data, and Socket.IO delivers real-time updates between connected devices.
+The passenger and crew interfaces share one backend. Vite serves the frontend and proxies API and Socket.IO traffic to Flask. Flask authenticates passenger and crew sessions and handles requests, SQLite stores application data, and Socket.IO delivers real-time updates.
 
 For a more detailed breakdown, see the [architecture documentation](docs/architecture/README.md).
 
@@ -102,7 +104,7 @@ For a more detailed breakdown, see the [architecture documentation](docs/archite
 | Speech recognition | Faster-Whisper |
 | Intent classification | SetFit |
 | Deployment network | Local Wi-Fi |
-| Local security | HTTPS |
+| Browser access for LAN demos | Local HTTPS through Vite |
 
 ## Project structure
 
@@ -155,7 +157,7 @@ The following instructions describe the current development setup. The MacBook-b
 ### Prerequisites
 
 - Python 3.13
-- Node.js 20.19+ or 22.12+
+- Node.js 20.19.x or later in the 20.x series, or Node.js 22.12 and later
 - npm
 - Git
 - Locally available Whisper and SetFit model exports for voice inference
@@ -193,13 +195,19 @@ cp .env.example .env
 
 Set your own secret key and crew credentials in `.env`.
 
-Do not commit this file.
+Keep this file private. For a new local demo database, seed the sample seat invitations from the project root.
+
+```bash
+backend/.venv-ai/bin/python scripts/maintenance/seed_demo.py
+```
+
+See the [developer setup guide](docs/setup/README.md#cabin-seats-and-demo-invitations) for demo sign-in and disposable database setup.
 
 ### 5. Restore the local AI models
 
 Download or restore the compatible Whisper Small and SetFit exports into their configured local directories.
 
-The model files are intentionally excluded from GitHub because of their size.
+The model exports stay outside Git. Use a trusted copy of the trained SetFit export to reproduce the same classifications.
 
 Follow the [model setup guide](models/README.md) to verify the exports and check model readiness.
 
@@ -230,7 +238,7 @@ The current development deployment uses Vite as the frontend server. It is inten
 
 ## Running tests
 
-The project includes backend and frontend tests.
+Run the backend test suite, then check the frontend types and production build.
 
 ```bash
 backend/.venv-ai/bin/python -m pytest backend/tests -q
@@ -246,9 +254,11 @@ See the [cabin testing checklist](docs/offline-cabin-test.md).
 
 ---
 
-## Current limitations
+## Security and limitations
 
-SoraLink is an evolving prototype. Some areas still need further work:
+Passenger sign-in checks a seat invitation. Crew sign-in checks a privately configured credential. The backend applies role and seat authorization, throttles failed logins, and expires or revokes sessions and their Socket.IO connections. Use a trusted LAN and synthetic request data for demos.
+
+Open verification and operational limits include the following.
 
 - Physical iPhone and Android verification across different devices.
 - Broader testing with the router's internet connection disconnected.

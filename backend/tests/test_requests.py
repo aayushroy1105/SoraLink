@@ -5,7 +5,7 @@ Covers:
 - Canonical intent validation and server priority derivation
 - Identity and seat spoofing prevention
 - Cross-passenger isolation
-- Crew queue ordering (Urgent before Routine, FIFO within priority)
+- Crew queue ordering (newest creation first)
 - Valid and invalid state transitions (PENDING -> ACKNOWLEDGED -> COMPLETED)
 - Idempotency and active-request deduplication
 - Conflicting reuse of client idempotency keys
@@ -557,11 +557,15 @@ def test_idempotency_key_replay_and_conflict(client: FlaskClient):
 
 
 # =============================================================================
-# 5. Crew Queue Priority and FIFO Ordering
+# 5. Crew Queue Creation Ordering
 # =============================================================================
 
-def test_crew_queue_priority_and_fifo_ordering(app: Any):
-    """Urgent requests sort before routine requests; FIFO within each priority."""
+def test_crew_queue_orders_by_creation_even_after_status_change(app: Any, monkeypatch):
+    """Priority and later updates do not move a request ahead of newer requests."""
+    from itertools import count
+
+    ticks = count(start=requests_service.now_ms())
+    monkeypatch.setattr(requests_service, "now_ms", lambda: next(ticks))
     crew = app.test_client()
     _login_crew(crew)
 
@@ -590,13 +594,15 @@ def test_crew_queue_priority_and_fifo_ordering(app: Any):
     r1_id = res_r1.json["data"]["request_id"]
     r2_id = res_r2.json["data"]["request_id"]
 
-    # Fetch crew queue
-    queue = crew.get("/api/crew/requests").json["data"]["requests"]
+    assert crew.post(f"/api/crew/requests/{r1_id}/acknowledge", json={}).status_code == 200
+    assert crew.post(f"/api/crew/requests/{r1_id}/complete", json={}).status_code == 200
+
+    queue = crew.get("/api/crew/requests?include_completed=1").json["data"]["requests"]
     queue_ids = [r["id"] for r in queue]
 
-    # Expected order: U1, U2, R1, R2
-    assert queue_ids == [u1_id, u2_id, r1_id, r2_id], (
-        f"Queue did not match expected urgent-first FIFO order: {queue_ids}"
+    # Expected order: U2, R2, U1, R1
+    assert queue_ids == [u2_id, r2_id, u1_id, r1_id], (
+        f"Queue did not match expected newest-first creation order: {queue_ids}"
     )
 
 

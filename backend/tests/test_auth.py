@@ -174,7 +174,7 @@ def test_auth_03_invalid_crew_credentials(client: FlaskClient, monkeypatch: pyte
     monkeypatch.delenv("SORALINK_CREW_PASSWORD", raising=False)
     res_unconfigured = client.post(
         "/api/auth/crew",
-        json={"username": "crew_demo", "password": "history-demo-placeholder"},
+        json={"username": "crew_demo", "password": CREW_TEST_PASSWORD},
     )
     assert res_unconfigured.status_code == 401
     assert res_unconfigured.json["ok"] is False
@@ -461,3 +461,69 @@ def test_html_page_routes(client: FlaskClient):
     res_crew = client.get("/crew")
     assert res_crew.status_code == 200
     assert b"<!doctype html>" in res_crew.data.lower()
+
+@pytest.mark.parametrize("seat", ["1F", "12D", "24C", "32F"])
+def test_cabin_seat_login_requires_its_own_invitation(client, seat):
+    login = "/api/auth/passenger"
+    assert client.post(login, json={"seat_label": seat, "demo_code": "0000"}).status_code == 401
+
+    response = client.post(login, json={"seat_label": f" {seat.lower()} ", "demo_code": f"DEMO-{seat}"})
+    assert response.status_code == 200
+    assert response.json["data"]["seat_label"] == seat
+    request = client.post("/api/requests", json={"intent_id": "water_request"})
+    assert request.status_code == 201
+    assert request.json["data"]["seat_label"] == seat
+
+
+def test_passenger_login_rejects_seats_outside_cabin_even_if_invited(client):
+    from soralink.database.seed import hash_invite_code
+
+    connection = get_connection()
+    try:
+        connection.execute(
+            "INSERT INTO seat_invites VALUES (?, ?, 1, ?)",
+            ("33A", hash_invite_code("DEMO-33A"), now_ms()),
+        )
+    finally:
+        connection.close()
+    response = client.post(
+        "/api/auth/passenger", json={"seat_label": "33A", "demo_code": "DEMO-33A"}
+    )
+    assert response.status_code == 401
+
+
+def test_every_mapped_seat_accepts_only_its_demo_invitation(client):
+    from soralink.cabin import CABIN_SEATS
+
+    assert len(CABIN_SEATS) == len(set(CABIN_SEATS)) == 192
+    codes = ["0000" if seat == "18A" else f"DEMO-{seat}" for seat in CABIN_SEATS]
+    for index, seat in enumerate(CABIN_SEATS):
+        endpoint = "/api/auth/passenger"
+        wrong = client.post(
+            endpoint, json={"seat_label": seat, "demo_code": codes[(index + 1) % len(codes)]}
+        )
+        assert wrong.status_code == 401, seat
+        valid = client.post(endpoint, json={"seat_label": seat, "demo_code": codes[index]})
+        assert valid.status_code == 200, seat
+        assert valid.json["data"]["seat_label"] == seat
+@pytest.mark.parametrize("role", ["passenger", "crew"])
+def test_login_failure_cooldown_is_per_source(client, monkeypatch, role):
+    from soralink.routes import auth
+
+    now = 100.0
+    monkeypatch.setattr(auth, "monotonic", lambda: now)
+    monkeypatch.setenv("SORALINK_CREW_CODE", "test-cooldown-credential")
+    good = ({"seat_label": "18A", "demo_code": "0000"} if role == "passenger" else
+            {"username": "crew_demo", "password": "test-cooldown-credential"})
+    bad = {**good, "demo_code" if role == "passenger" else "password": "wrong"}
+    endpoint = f"/api/auth/{role}"
+
+    assert client.post(endpoint, json=good).status_code == 200
+    for _ in range(5):
+        assert client.post(endpoint, json=bad).status_code == 401
+    blocked = client.post(endpoint, json=good, headers={"X-Forwarded-For": "192.0.2.20"})
+    assert blocked.status_code == 429
+    assert blocked.headers["Retry-After"] == "60"
+    assert client.post(endpoint, json=good, environ_overrides={"REMOTE_ADDR": "192.0.2.20"}).status_code == 200
+    now += 60
+    assert client.post(endpoint, json=good).status_code == 200

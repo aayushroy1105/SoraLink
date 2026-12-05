@@ -80,7 +80,7 @@ Stores passenger service and assistance requests.
 Rules:
 - Generate request IDs on the server.
 - Derive priority from approved server-side intent metadata.
-- Sort urgent requests before routine requests, then by creation time.
+- Sort request lists by creation time, newest first. Keep urgency available for display.
 - Merge duplicate active requests for the same seat and intent.
 - A completed request must not prevent a later new request for the same intent.
 - Use transactions to prevent simultaneous duplicate submissions.

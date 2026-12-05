@@ -1,7 +1,7 @@
 from flask import request
 
 from soralink.auth.session import authenticated
-from soralink.realtime import socketio
+from soralink.realtime.events import publish
 from soralink.services import broadcast_service
 from .responses import failure, success
 
@@ -81,7 +81,7 @@ def register(app):
             return failure("Failed to persist broadcast", 500, "INTERNAL_ERROR")
 
         # Emit Socket.IO notification only after successful database commit
-        socketio.emit("pa_broadcast_created", item)
+        publish("pa_broadcast_created", item)
 
         resp_data = {
             "broadcast_id": item["id"],
@@ -114,7 +114,7 @@ def register(app):
         except broadcast_service.BroadcastAuthorizationError as exc:
             return failure(str(exc), 403, "FORBIDDEN")
         broadcast_id = item["id"]
-        socketio.emit("pa_broadcast_created", item)
+        publish("pa_broadcast_created", item)
 
         return success({
             "broadcast_id": broadcast_id,
@@ -159,6 +159,6 @@ def register(app):
             "ended_at": item["ended_at_ms"],
             "ended_at_ms": item["ended_at_ms"],
         }
-        socketio.emit("pa_broadcast_ended", event_data)
+        publish("pa_broadcast_ended", event_data)
 
         return success({"broadcast": item, "broadcast_id": item["id"], "ended_at": item["ended_at_ms"]})

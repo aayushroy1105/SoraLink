@@ -170,7 +170,7 @@ cd SoraLink
 ### 2. Install frontend dependencies
 
 ```bash
-npm --prefix frontend ci
+(cd frontend && npm ci)
 ```
 
 ### 3. Prepare the Python environment
@@ -252,7 +252,9 @@ SoraLink is an evolving prototype. Some areas still need further work:
 
 - Physical iPhone and Android verification across different devices.
 - Broader testing with the router's internet connection disconnected.
-- Fully synchronised passenger cancellation and crew queue updates.
+- Cancellation is available while a request is pending and unassigned.
+- Demo invitation codes are public fixtures. Use synthetic request data and keep demo access on a trusted local network.
+- Reply and announcement playback requires a local voice for the selected language. Text remains available when a device lacks a compatible voice.
 - Persistence of custom multilingual announcement variants across server restarts.
 - Further evaluation of multilingual and urgent-intent classification.
 - Accessibility testing with actual screen readers and human language reviewers.

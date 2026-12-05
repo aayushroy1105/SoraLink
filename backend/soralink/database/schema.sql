@@ -63,7 +63,8 @@ CREATE TABLE IF NOT EXISTS requests (
                             status IN (
                                 'PENDING',
                                 'ACKNOWLEDGED',
-                                'COMPLETED'
+                                'COMPLETED',
+                                'CANCELLED'
                             )
                         ),
     created_at_ms       INTEGER NOT NULL,
@@ -77,7 +78,7 @@ CREATE TABLE IF NOT EXISTS requests (
     FOREIGN KEY (acknowledged_by) REFERENCES sessions(id),
     CHECK (updated_at_ms >= created_at_ms),
     CHECK (
-        (status = 'PENDING'
+        (status IN ('PENDING', 'CANCELLED')
             AND acknowledged_at_ms IS NULL
             AND completed_at_ms IS NULL)
         OR
@@ -114,7 +115,8 @@ CREATE TABLE IF NOT EXISTS request_events (
             'CREATED',
             'ACKNOWLEDGED',
             'COMPLETED',
-            'FOLLOW_UP_REQUESTED'
+            'FOLLOW_UP_REQUESTED',
+            'CANCELLED'
         )
     ),
     details_json   TEXT NOT NULL DEFAULT '{}',

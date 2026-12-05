@@ -222,7 +222,7 @@ export const ActivePABanner: React.FC<ActivePABannerProps> = ({
               }}
               className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold transition-all shadow-sm cursor-pointer ${
                 isSpeaking
-                  ? "bg-white text-[#C8102E] animate-pulse ring-2 ring-white/60"
+                  ? "bg-surface text-accent animate-pulse ring-2 ring-white/60"
                   : "bg-white/20 hover:bg-white/30 text-white border border-white/20"
               }`}
               title={isSpeaking ? stopButtonLabel : listenButtonLabel}

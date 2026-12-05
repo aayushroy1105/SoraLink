@@ -82,14 +82,17 @@ export interface Translations {
     pinPlaceholder: string
     loginButton: string
     pinError: string
-    filterAll: string
+    searchBySeat: string
+    clearSeatSearch: string
+    noSeatMatches: string
     filterPending: string
     filterAcknowledged: string
     filterCompleted: string
   }
   replyModal: {
     title: string
-    selectReply: string
+    specificReplies: string
+    commonReplies: string
     sendButton: string
     cancelButton: string
   }
@@ -100,6 +103,11 @@ export interface Translations {
     sendRequest: string
     viewDetails: string
     hearReply: string
+    startingReply: string
+    stopReply: string
+    noReplyVoice: string
+    replyAudioFailed: string
+    cancelFailed: string
     logout: string
   }
 }
@@ -198,7 +206,7 @@ export const translations: Record<Language, Translations> = {
       title: "Passenger Welcome",
       subtitle: "Connect your seat to the cabin crew system",
       seatLabel: "Seat Number",
-      seatPlaceholder: "e.g. 18A, 24K",
+      seatPlaceholder: "e.g. 18A, 24C",
       inviteCode: "Flight Invite Code",
       invitePlaceholder: "Enter invite code",
       enterButton: "Connect to Flight Cabin",
@@ -231,15 +239,17 @@ export const translations: Record<Language, Translations> = {
       pinPlaceholder: "Enter PIN",
       loginButton: "Access Crew Dashboard",
       pinError: "Invalid PIN. Please check your crew credentials.",
-      filterAll: "All",
+      searchBySeat: "Search by seat (e.g. 22F)",
+      clearSeatSearch: "Clear seat search",
+      noSeatMatches: "No requests match your search.",
       filterPending: "Pending",
       filterAcknowledged: "Acknowledged",
       filterCompleted: "Completed",
     },
     replyModal: {
       title: "Select Predefined Crew Response",
-      selectReply:
-        "Choose from approved response catalog (no arbitrary text permitted):",
+      specificReplies: "Responses for this request",
+      commonReplies: "Common replies",
       sendButton: "Send Reply to Passenger",
       cancelButton: "Cancel",
     },
@@ -250,6 +260,11 @@ export const translations: Record<Language, Translations> = {
       sendRequest: "Send Request",
       viewDetails: "Details",
       hearReply: "Tap to hear reply",
+      startingReply: "Starting audio…",
+      stopReply: "Stop reply",
+      noReplyVoice: "A local voice for this reply is unavailable. You can read the reply above.",
+      replyAudioFailed: "Audio could not play. Tap to try again.",
+      cancelFailed: "Could not cancel. Check the cabin Wi-Fi and try again.",
       logout: "Log out",
     },
   },
@@ -345,7 +360,7 @@ export const translations: Record<Language, Translations> = {
       title: "ご搭乗案内",
       subtitle: "お座席を客室乗務員システムに接続します",
       seatLabel: "座席番号",
-      seatPlaceholder: "例: 18A, 24K",
+      seatPlaceholder: "例: 18A, 24C",
       inviteCode: "便名・招待コード",
       invitePlaceholder: "招待コードを入力",
       enterButton: "機内サービスを開始する",
@@ -378,15 +393,17 @@ export const translations: Record<Language, Translations> = {
       pinPlaceholder: "PINを入力",
       loginButton: "ダッシュボードを開く",
       pinError: "PINコードが正しくありません。",
-      filterAll: "すべて",
+      searchBySeat: "座席番号で検索（例：22F）",
+      clearSeatSearch: "座席検索をクリア",
+      noSeatMatches: "検索条件に一致するリクエストはありません。",
       filterPending: "未受付",
       filterAcknowledged: "受付済",
       filterCompleted: "完了済",
     },
     replyModal: {
       title: "乗務員定型メッセージの選択",
-      selectReply:
-        "承認済みのメッセージをお選びください（自由入力は禁止されています）:",
+      specificReplies: "このリクエストへの返信",
+      commonReplies: "共通の返信",
       sendButton: "お客様へ送信",
       cancelButton: "キャンセル",
     },
@@ -397,6 +414,11 @@ export const translations: Record<Language, Translations> = {
       sendRequest: "客室乗務員に送信する",
       viewDetails: "詳細を表示",
       hearReply: "タップして音声で聞く",
+      startingReply: "音声を準備中…",
+      stopReply: "読み上げを停止",
+      noReplyVoice: "この返信を読み上げる端末内の音声がありません。上の返信をご確認ください。",
+      replyAudioFailed: "音声を再生できませんでした。もう一度タップしてください。",
+      cancelFailed: "取り消せませんでした。機内Wi-Fiを確認して再試行してください。",
       logout: "ログアウト",
     },
   },
@@ -486,7 +508,7 @@ export const translations: Record<Language, Translations> = {
       title: "乘客登入",
       subtitle: "將您的座位連線至機艙服務系統",
       seatLabel: "座位號碼",
-      seatPlaceholder: "例如: 18A, 24K",
+      seatPlaceholder: "例如: 18A, 24C",
       inviteCode: "班機邀請代碼",
       invitePlaceholder: "請輸入邀請代碼",
       enterButton: "進入機內服務",
@@ -519,14 +541,17 @@ export const translations: Record<Language, Translations> = {
       pinPlaceholder: "請輸入 PIN",
       loginButton: "進入工作台",
       pinError: "PIN 碼不正確。",
-      filterAll: "全部",
+      searchBySeat: "依座位搜尋（例如 22F）",
+      clearSeatSearch: "清除座位搜尋",
+      noSeatMatches: "沒有符合搜尋條件的請求。",
       filterPending: "待受理",
       filterAcknowledged: "已受理",
       filterCompleted: "已完成",
     },
     replyModal: {
       title: "選擇空服員回覆訊息",
-      selectReply: "請由核可的預設訊息中挑選（不開放自由輸入文本）：",
+      specificReplies: "此請求的回覆",
+      commonReplies: "通用回覆",
       sendButton: "發送回覆給乘客",
       cancelButton: "取消",
     },
@@ -537,6 +562,11 @@ export const translations: Record<Language, Translations> = {
       sendRequest: "發送給機組人員",
       viewDetails: "查看詳情",
       hearReply: "點擊播放語音",
+      startingReply: "正在準備語音…",
+      stopReply: "停止播放回覆",
+      noReplyVoice: "裝置上沒有可播放此回覆的語音。請閱讀上方回覆。",
+      replyAudioFailed: "無法播放語音。請再點一次。",
+      cancelFailed: "無法取消。請確認機上 Wi-Fi 後再試。",
       logout: "登出",
     },
   },
@@ -628,7 +658,7 @@ export const translations: Record<Language, Translations> = {
       title: "यात्री स्वागत",
       subtitle: "अपनी सीट को केबिन क्रू सिस्टम से कनेक्ट करें",
       seatLabel: "सीट संख्या",
-      seatPlaceholder: "उदा. 18A, 24K",
+      seatPlaceholder: "उदा. 18A, 24C",
       inviteCode: "फ़्लाइट इनवाइट कोड",
       invitePlaceholder: "इनवाइट कोड दर्ज करें",
       enterButton: "केबिन सेवा शुरू करें",
@@ -661,14 +691,17 @@ export const translations: Record<Language, Translations> = {
       pinPlaceholder: "पिन दर्ज करें",
       loginButton: "डैशबोर्ड खोलें",
       pinError: "अमान्य पिन। कृपया जांचें।",
-      filterAll: "सभी",
+      searchBySeat: "सीट से खोजें (जैसे 22F)",
+      clearSeatSearch: "सीट खोज साफ़ करें",
+      noSeatMatches: "खोज से मेल खाने वाला कोई अनुरोध नहीं है।",
       filterPending: "लंबित",
       filterAcknowledged: "स्वीकृत",
       filterCompleted: "पूर्ण",
     },
     replyModal: {
       title: "पूर्व-निर्धारित उत्तर चुनें",
-      selectReply: "स्वीकृत उत्तरों की सूची में से चुनें (मुक्त टेक्स्ट अनुमत नहीं है):",
+      specificReplies: "इस अनुरोध के लिए जवाब",
+      commonReplies: "सामान्य जवाब",
       sendButton: "यात्री को उत्तर भेजें",
       cancelButton: "रद्द करें",
     },
@@ -679,6 +712,11 @@ export const translations: Record<Language, Translations> = {
       sendRequest: "अनुरोध भेजें",
       viewDetails: "विवरण",
       hearReply: "उत्तर सुनने के लिए टैप करें",
+      startingReply: "ऑडियो शुरू हो रहा है…",
+      stopReply: "उत्तर का ऑडियो रोकें",
+      noReplyVoice: "इस उत्तर के लिए डिवाइस पर उपयुक्त आवाज़ उपलब्ध नहीं है। ऊपर दिया उत्तर पढ़ें।",
+      replyAudioFailed: "ऑडियो नहीं चल सका। फिर से टैप करें।",
+      cancelFailed: "अनुरोध रद्द नहीं हो सका। केबिन Wi-Fi जाँचें और फिर कोशिश करें।",
       logout: "लॉग आउट",
     },
   },
@@ -773,7 +811,7 @@ export const translations: Record<Language, Translations> = {
       title: "பயணிகள் வரவேற்பு",
       subtitle: "உங்கள் இருக்கையை கேபின் குழு அமைப்புடன் இணைக்கவும்",
       seatLabel: "இருக்கை எண்",
-      seatPlaceholder: "எ.கா. 18A, 24K",
+      seatPlaceholder: "எ.கா. 18A, 24C",
       inviteCode: "விமான அழைப்புக் குறியீடு",
       invitePlaceholder: "அழைப்புக் குறியீட்டை உள்ளிடவும்",
       enterButton: "சேவையைத் தொடங்கவும்",
@@ -806,14 +844,17 @@ export const translations: Record<Language, Translations> = {
       pinPlaceholder: "PIN உள்ளிடவும்",
       loginButton: "டாஷ்போர்டைத் திறக்கவும்",
       pinError: "தவறான PIN. தயவுசெய்து சரிபார்க்கவும்.",
-      filterAll: "அனைத்தும்",
+      searchBySeat: "இருக்கை எண்ணால் தேடவும் (எ.கா. 22F)",
+      clearSeatSearch: "இருக்கைத் தேடலை அழிக்கவும்",
+      noSeatMatches: "தேடலுடன் பொருந்தும் கோரிக்கைகள் இல்லை.",
       filterPending: "நிலுவையில்",
       filterAcknowledged: "ஏற்கப்பட்டது",
       filterCompleted: "முடிந்தது",
     },
     replyModal: {
       title: "முன் அமைக்கப்பட்ட பதிலைத் தேர்ந்தெடுக்கவும்",
-      selectReply: "அங்கீகரிக்கப்பட்ட பதில்களிலிருந்து தேர்ந்தெடுக்கவும்:",
+      specificReplies: "இந்தக் கோரிக்கைக்கான பதில்கள்",
+      commonReplies: "பொதுவான பதில்கள்",
       sendButton: "பயணிக்குப் பதில் அனுப்பு",
       cancelButton: "ரத்துசெய்",
     },
@@ -824,6 +865,11 @@ export const translations: Record<Language, Translations> = {
       sendRequest: "கோரிக்கை அனுப்பு",
       viewDetails: "விவரங்கள்",
       hearReply: "பதிலைக் கேட்க தட்டவும்",
+      startingReply: "ஒலி தயாராகிறது…",
+      stopReply: "பதில் ஒலியை நிறுத்து",
+      noReplyVoice: "இந்தப் பதிலை வாசிக்கத் தேவையான குரல் சாதனத்தில் இல்லை. மேலே உள்ள பதிலைப் படிக்கலாம்.",
+      replyAudioFailed: "ஒலியை இயக்க முடியவில்லை. மீண்டும் தட்டவும்.",
+      cancelFailed: "கோரிக்கையை ரத்து செய்ய முடியவில்லை. கேபின் Wi-Fi இணைப்பைச் சரிபார்த்து மீண்டும் முயலவும்.",
       logout: "வெளியேறு",
     },
   },
@@ -917,7 +963,7 @@ export const translations: Record<Language, Translations> = {
       title: "प्रवासी स्वागत",
       subtitle: "आपली जागा केबिन क्रू प्रणालीशी जोडा",
       seatLabel: "सीट क्रमांक",
-      seatPlaceholder: "उदा. 18A, 24K",
+      seatPlaceholder: "उदा. 18A, 24C",
       inviteCode: "उड्डाण आमंत्रण कोड",
       invitePlaceholder: "आमंत्रण कोड प्रविष्ट करा",
       enterButton: "केबिन सेवा सुरू करा",
@@ -950,14 +996,17 @@ export const translations: Record<Language, Translations> = {
       pinPlaceholder: "पिन प्रविष्ट करा",
       loginButton: "डॅशबोर्ड उघडा",
       pinError: "अवैध पिन. कृपया तपासा.",
-      filterAll: "सर्व",
+      searchBySeat: "आसन क्रमांकाने शोधा (उदा. 22F)",
+      clearSeatSearch: "आसन शोध साफ करा",
+      noSeatMatches: "शोधाशी जुळणाऱ्या विनंत्या नाहीत.",
       filterPending: "प्रलंबित",
       filterAcknowledged: "स्वीकारलेले",
       filterCompleted: "पूर्ण",
     },
     replyModal: {
       title: "पूर्वनिर्धारित उत्तर निवडा",
-      selectReply: "मान्यताप्राप्त उत्तरांमधून निवडा:",
+      specificReplies: "या विनंतीसाठी उत्तरे",
+      commonReplies: "सामान्य उत्तरे",
       sendButton: "प्रवाशाला उत्तर पाठवा",
       cancelButton: "रद्द करा",
     },
@@ -968,6 +1017,11 @@ export const translations: Record<Language, Translations> = {
       sendRequest: "विनंती पाठवा",
       viewDetails: "तपशील",
       hearReply: "उत्तर ऐकण्यासाठी टॅप करा",
+      startingReply: "ऑडिओ सुरू होत आहे…",
+      stopReply: "उत्तराचा ऑडिओ थांबवा",
+      noReplyVoice: "हे उत्तर वाचण्यासाठी उपकरणावर योग्य आवाज उपलब्ध नाही. वरील उत्तर वाचा.",
+      replyAudioFailed: "ऑडिओ वाजवता आला नाही. पुन्हा टॅप करा.",
+      cancelFailed: "विनंती रद्द करता आली नाही. केबिन Wi-Fi तपासून पुन्हा प्रयत्न करा.",
       logout: "लॉग आउट",
     },
   },

@@ -90,17 +90,17 @@ export const TypedRequestModal: React.FC<TypedRequestModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#202124]/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200">
       <div className="absolute inset-0" onClick={onClose} />
 
-      <div className="relative w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-[#202124]/10 overflow-hidden z-10 animate-in slide-in-from-bottom-6 sm:zoom-in-95 duration-200 max-h-[92dvh] flex flex-col">
-        <div className="px-5 py-4 border-b border-[#202124]/[0.08] flex items-center justify-between bg-[#FAF8F3]">
+      <div className="relative w-full sm:max-w-md bg-surface rounded-t-3xl sm:rounded-2xl shadow-2xl border border-line/10 overflow-hidden z-10 animate-in slide-in-from-bottom-6 sm:zoom-in-95 duration-200 max-h-[92dvh] flex flex-col">
+        <div className="px-5 py-4 border-b border-line/[0.08] flex items-center justify-between bg-page">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-full bg-[#202124] text-white flex items-center justify-center shadow-xs">
+            <div className="w-8 h-8 rounded-full bg-control text-white flex items-center justify-center shadow-xs">
               <Edit3 className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="font-bold text-[#202124] text-base leading-tight">
+              <h3 className="font-bold text-ink text-base leading-tight">
                 {t.typedButton}
               </h3>
-              <p className="text-[11px] text-[#5F6368] font-['Noto_Serif_JP',serif]">
+              <p className="text-[11px] text-muted font-['Noto_Serif_JP',serif]">
                 {t.typedSubtext}
               </p>
             </div>
@@ -110,7 +110,7 @@ export const TypedRequestModal: React.FC<TypedRequestModalProps> = ({
               playSoftTap()
               onClose()
             }}
-            className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-full text-[#5F6368] hover:text-[#202124] hover:bg-[#EDE8DE]/60 transition-colors cursor-pointer"
+            className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-full text-muted hover:text-ink hover:bg-hover/60 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -118,7 +118,7 @@ export const TypedRequestModal: React.FC<TypedRequestModalProps> = ({
 
         <form onSubmit={handleSubmit} className="p-5 overflow-y-auto space-y-4">
           <div>
-            <label className="block text-xs font-semibold text-[#5F6368] uppercase tracking-wider mb-2">
+            <label className="block text-xs font-semibold text-muted uppercase tracking-wider mb-2">
               {categorySelectHeading}
             </label>
             <div className="grid grid-cols-2 gap-2 max-h-52 overflow-y-auto pr-1">
@@ -136,15 +136,15 @@ export const TypedRequestModal: React.FC<TypedRequestModalProps> = ({
                     }}
                     className={`flex items-center gap-2 p-2.5 min-h-12 rounded-xl border text-left transition-all cursor-pointer ${
                       isSelected
-                        ? "border-[#C8102E] bg-[#FBECEE]/50 shadow-xs ring-1 ring-[#C8102E]/20"
-                        : "border-[#202124]/10 hover:border-[#202124]/20 hover:bg-[#FAF8F3]"
+                        ? "border-[#C8102E] bg-accent-soft/50 shadow-xs ring-1 ring-[#C8102E]/20"
+                        : "border-line/10 hover:border-line/20 hover:bg-page"
                     }`}
                   >
                     <div
                       className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
                         isSelected
-                          ? "text-[#C8102E] bg-white"
-                          : "text-[#202124] bg-stone-100"
+                          ? "text-accent bg-surface"
+                          : "text-ink bg-cabin-stone-100"
                       }`}
                     >
                       <CategoryIcon category={cat} size={16} />
@@ -152,12 +152,12 @@ export const TypedRequestModal: React.FC<TypedRequestModalProps> = ({
                     <div className="overflow-hidden min-w-0">
                       <p
                         className={`text-xs font-bold truncate ${
-                          isSelected ? "text-[#C8102E]" : "text-[#202124]"
+                          isSelected ? "text-accent" : "text-ink"
                         }`}
                       >
                         {display.label}
                       </p>
-                      <span className="text-[10px] text-[#5F6368] truncate block">
+                      <span className="text-[10px] text-muted truncate block">
                         {display.shortBadge}
                       </span>
                     </div>
@@ -168,7 +168,7 @@ export const TypedRequestModal: React.FC<TypedRequestModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-[#5F6368] uppercase tracking-wider mb-1.5">
+            <label className="block text-xs font-semibold text-muted uppercase tracking-wider mb-1.5">
               {detailsLabel}
             </label>
             <textarea
@@ -177,7 +177,7 @@ export const TypedRequestModal: React.FC<TypedRequestModalProps> = ({
               placeholder={detailsPlaceholder}
               rows={3}
               maxLength={120}
-              className="w-full p-3 rounded-xl border border-[#202124]/15 bg-white text-xs text-[#202124] focus:outline-hidden focus:ring-2 focus:ring-[#C8102E]/40 resize-none leading-relaxed"
+              className="w-full p-3 rounded-xl border border-line/15 bg-surface text-xs text-ink focus:outline-hidden focus:ring-2 focus:ring-[#C8102E]/40 resize-none leading-relaxed"
             />
           </div>
 
@@ -188,13 +188,13 @@ export const TypedRequestModal: React.FC<TypedRequestModalProps> = ({
                 playSoftTap()
                 onClose()
               }}
-              className="w-1/3 min-h-12 px-4 rounded-xl border border-[#202124]/15 font-semibold text-xs text-[#202124] hover:bg-stone-50 transition-colors cursor-pointer"
+              className="w-1/3 min-h-12 px-4 rounded-xl border border-line/15 font-semibold text-xs text-ink hover:bg-cabin-stone-50 transition-colors cursor-pointer"
             >
               {t.actions.cancel}
             </button>
             <button
               type="submit"
-              className="w-2/3 min-h-12 px-4 rounded-xl bg-[#202124] hover:bg-black text-white font-semibold text-xs tracking-wide shadow-md transition-all active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer"
+              className="w-2/3 min-h-12 px-4 rounded-xl bg-control hover:bg-control-hover text-white font-semibold text-xs tracking-wide shadow-md transition-all active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer"
             >
               <Send className="w-3.5 h-3.5" />
               <span>{t.actions.sendRequest}</span>

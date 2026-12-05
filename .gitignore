@@ -45,14 +45,20 @@ logs/
 *.db-wal
 *.db-shm
 *.db-journal
+*.db.bak
+*.db.backup
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
 *.sqlite-journal
+*.sqlite.bak
+*.sqlite.backup
 *.sqlite3
 *.sqlite3-wal
 *.sqlite3-shm
 *.sqlite3-journal
+*.sqlite3.bak
+*.sqlite3.backup
 
 # Local model exports and reports
 /models/*

@@ -102,9 +102,12 @@ export function playSoftTap() {
 }
 
 
-export function selectLocalSpeechVoice(utterance: SpeechSynthesisUtterance): boolean {
+export function selectLocalSpeechVoice(
+  utterance: SpeechSynthesisUtterance,
+  availableVoices = window.speechSynthesis.getVoices(),
+): boolean {
   const language = utterance.lang.toLowerCase()
-  const voices = window.speechSynthesis.getVoices().filter((voice) => voice.localService)
+  const voices = availableVoices.filter((voice) => voice.localService)
   const voice = voices.find((candidate) => candidate.lang.toLowerCase() === language)
     ?? voices.find((candidate) => candidate.lang.toLowerCase().split("-")[0] === language.split("-")[0])
   if (!voice) return false

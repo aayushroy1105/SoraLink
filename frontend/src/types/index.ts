@@ -93,22 +93,6 @@ export interface PABroadcast {
   active_status: PABroadcastStatus
 }
 
-export interface CrewResponse {
-  reply_id: string
-  label_en: string
-  label_ja: string
-  label_zh: string
-  label_hi?: string
-  label_ta?: string
-  label_mr?: string
-  text_en: string
-  text_ja: string
-  text_zh: string
-  text_hi?: string
-  text_ta?: string
-  text_mr?: string
-}
-
 export interface IntentMetadata {
   intent_id: string
   priority: Priority

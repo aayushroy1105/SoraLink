@@ -15,9 +15,32 @@ export interface ApiResponse<T = any> {
   }
 }
 
+type SessionRole = "passenger" | "crew"
+const sessionVersion = { passenger: 0, crew: 0 }
+
+export function getSessionToken(role: SessionRole) {
+  return role === "crew"
+    ? sessionStorage.getItem("soralink_crew_token")
+    : localStorage.getItem("soralink_passenger_token")
+}
+
+export function clearBrowserSession(role: SessionRole) {
+  sessionVersion[role]++
+  if (role === "crew") {
+    sessionStorage.removeItem("soralink_crew_token")
+    sessionStorage.removeItem("soralink_crew_auth")
+  } else {
+    localStorage.removeItem("soralink_passenger_token")
+    localStorage.removeItem("soralink_passenger_seat")
+  }
+  localStorage.removeItem("soralink_canonical_requests")
+  localStorage.removeItem("soralink_active_broadcast")
+}
+
 async function request<T = any>(
   path: string,
   options: RequestInit = {},
+  sessionRole?: SessionRole,
 ): Promise<T> {
   const headers = new Headers(options.headers || {})
   if (!(options.body instanceof FormData) && !headers.has("Content-Type")) {
@@ -26,31 +49,17 @@ async function request<T = any>(
 
   const isFollowUp = path.endsWith("/follow_up")
   const isCrewPath = (path.startsWith("/api/crew") && !isFollowUp) || path === "/api/auth/crew"
-  const isPassengerPath = isFollowUp || path.startsWith("/api/passenger") || path === "/api/requests"
+  const isPassengerPath = isFollowUp || path.startsWith("/api/passenger") || path.startsWith("/api/requests")
     || path.startsWith("/api/voice_request") || path === "/api/auth/passenger"
-  const crew = isCrewPath || (!isPassengerPath && isCrewRoute())
-  const token = crew
-    ? sessionStorage.getItem("soralink_crew_token")
-    : localStorage.getItem("soralink_passenger_token")
+  const role = sessionRole ?? (isCrewPath || (!isPassengerPath && isCrewRoute()) ? "crew" : "passenger")
+  const version = sessionVersion[role]
+  const token = getSessionToken(role)
   if (token && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${token}`)
   }
 
-  const res = await fetch(path, { ...options, headers, credentials: "include" })
-
-  // Capture session token from response header if server emitted it
-  const sessionTokenHeader = res.headers.get("X-Session-Token")
-  if (sessionTokenHeader) {
-    if (crew) {
-      try {
-        sessionStorage.setItem("soralink_crew_token", sessionTokenHeader)
-      } catch {}
-    } else {
-      try {
-        localStorage.setItem("soralink_passenger_token", sessionTokenHeader)
-      } catch {}
-    }
-  }
+  const login = path === "/api/auth/passenger" || path === "/api/auth/crew"
+  const res = await fetch(path, { ...options, headers, credentials: token || login ? "include" : "omit" })
 
   let json: ApiResponse<T>
   try {
@@ -59,12 +68,21 @@ async function request<T = any>(
     throw new Error(`Server returned non-JSON response (${res.status})`)
   }
 
+  if (path !== "/api/auth/logout" && (version !== sessionVersion[role] || token !== getSessionToken(role))) {
+    throw new DOMException("The browser session changed", "AbortError")
+  }
   if (!res.ok || json.ok === false) {
     const errorMsg = json?.error?.message || `Request failed with status ${res.status}`
     const error = new Error(errorMsg) as Error & { code?: string; status?: number }
     error.code = json?.error?.code || "UNKNOWN_ERROR"
     error.status = res.status
     throw error
+  }
+
+  const sessionTokenHeader = res.headers.get("X-Session-Token")
+  if (sessionTokenHeader) {
+    if (role === "crew") sessionStorage.setItem("soralink_crew_token", sessionTokenHeader)
+    else localStorage.setItem("soralink_passenger_token", sessionTokenHeader)
   }
 
   return json.data as T
@@ -129,29 +147,10 @@ export const api = {
     }>("/api/auth/me", { method: "GET" })
   },
 
-  async logout(role?: "passenger" | "crew") {
-    const logout = request<{ logged_out: boolean }>("/api/auth/logout", { method: "POST" })
-    try {
-      if (role === "crew") {
-        sessionStorage.removeItem("soralink_crew_token")
-        sessionStorage.removeItem("soralink_crew_auth")
-      } else if (role === "passenger") {
-        localStorage.removeItem("soralink_passenger_token")
-        localStorage.removeItem("soralink_passenger_seat")
-        localStorage.removeItem("soralink_canonical_requests")
-      } else {
-        const isCrew = typeof window !== "undefined" && window.location.hash.includes("crew")
-        if (isCrew) {
-          sessionStorage.removeItem("soralink_crew_token")
-          sessionStorage.removeItem("soralink_crew_auth")
-        } else {
-          localStorage.removeItem("soralink_passenger_token")
-          localStorage.removeItem("soralink_passenger_seat")
-          localStorage.removeItem("soralink_canonical_requests")
-        }
-      }
-    } catch {}
-    return logout
+  async logout(role: SessionRole) {
+    const pending = request<{ logged_out: boolean }>("/api/auth/logout", { method: "POST" }, role)
+    clearBrowserSession(role)
+    if (!(await pending)?.logged_out) throw new Error("Server logout was not confirmed")
   },
 
   // Passenger state & requests
@@ -162,6 +161,10 @@ export const api = {
       requests: any[]
       active_broadcasts: any[]
     }>("/api/passenger/state", { method: "GET" })
+  },
+
+  async cancelRequest(requestId: string) {
+    return request<{ request: unknown }>(`/api/requests/${encodeURIComponent(requestId)}/cancel`, { method: "POST" })
   },
 
   async createRequest(

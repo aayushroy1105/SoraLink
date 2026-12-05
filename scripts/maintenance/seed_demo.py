@@ -1,5 +1,6 @@
 """Initialize the configured local database and seed demo invitations."""
 
+import argparse
 import os
 import sys
 from pathlib import Path
@@ -15,18 +16,21 @@ from soralink.database.seed import DEMO_INVITES, seed_seat_invites
 
 def main() -> int:
     """Initialize the schema and seed local demo invitations."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reactivate", action="store_true", help="Reactivate existing mapped invitations in this demo database")
+    args = parser.parse_args()
     try:
         init_db()
-        count = seed_seat_invites()
+        count = seed_seat_invites(reactivate=args.reactivate)
     except Exception as exc:
         print(f"Seed failed: {exc}", file=sys.stderr)
         return 1
 
     print("SoraLink database initialized successfully.")
-    print(f"Demo seat invitations prepared: {count}")
+    print(f"Demo invitations added or reactivated: {count}")
 
     if count:
-        print("\nLocal demo passenger login codes:")
+        print("\nStandard demo codes (existing seat credentials are preserved):")
         for seat_label, invite_code in DEMO_INVITES.items():
             print(f"  Seat {seat_label}: {invite_code}")
 

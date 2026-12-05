@@ -18,6 +18,7 @@ import sqlite3
 import time
 from typing import Any
 
+from soralink.cabin import CABIN_SEATS
 from soralink.database import get_db, transaction
 
 
@@ -141,7 +142,7 @@ def authenticate_passenger(
                 (norm_seat, code_hash),
             ).fetchone()
 
-    if row is None or not row["is_active"]:
+    if row is None or not row["is_active"] or row["seat_label"] not in CABIN_SEATS:
         raise AuthenticationError("Invalid or inactive seat invitation")
 
     return _new_session(
@@ -264,10 +265,10 @@ def require_role(
 
 def revoke_session(session_id: str) -> bool:
     """Revoke a session. Returns True if an active session was revoked."""
-    now = _now_ms()
+    from soralink.realtime.events import disconnect_session, session_lock
 
-    with get_db() as connection:
-        with transaction(connection):
+    with session_lock:
+        with get_db() as connection, transaction(connection):
             cursor = connection.execute(
                 """
                 UPDATE sessions
@@ -275,10 +276,10 @@ def revoke_session(session_id: str) -> bool:
                 WHERE id = ?
                   AND revoked_at_ms IS NULL
                 """,
-                (now, session_id),
+                (_now_ms(), session_id),
             )
-
-    return cursor.rowcount > 0
+        disconnect_session(session_id)
+        return cursor.rowcount > 0
 
 
 def revoke_current_session(cookie_or_header: str | None) -> bool:

@@ -304,15 +304,17 @@ Requirements:
 - Return the existing active request if an equivalent request is already pending or acknowledged, rather than creating duplicate queue entries.
 - Never allow the passenger to set their own priority or status.
 
+### `POST /api/requests/<request_id>/cancel`
+
+An authenticated passenger can cancel a pending request for their seat. Returns the saved request as `data.request` with status `CANCELLED`. Repeating a confirmed cancellation returns the same request. Requests for another seat return 404. Acknowledged and completed requests return 409. Cancellation stays in passenger history and emits `request_updated` to the seat and crew after commit.
+
 ## 7. Crew Request Management
 
 All endpoints in this section require an authenticated crew session.
 
 ### `GET /api/crew/requests`
 
-Returns requests sorted by:
-1. Urgent before routine.
-2. FIFO within the same priority.
+Returns requests newest first by persisted creation timestamp. Priority is returned separately.
 
 Example request record:
 
@@ -343,7 +345,7 @@ Request:
 }
 ```
 
-Success changes a pending request to `ACKNOWLEDGED` and records the event. An optional catalog `response_id` can also be sent for an already acknowledged request. The latest reply is included in the request snapshot.
+Success changes a pending request to `ACKNOWLEDGED` and records the event. An optional catalog `response_id` can also be sent for an already acknowledged request. The latest reply is included in the request snapshot. A reply scoped to a different intent returns HTTP 400 with `INVALID_RESPONSE`. Common replies apply to every intent.
 
 ### `POST /api/crew/requests/<request_id>/complete`
 

@@ -14,20 +14,14 @@ import hashlib
 import os
 import time
 
+from soralink.cabin import CABIN_SEATS
 from soralink.database import get_db, transaction
 
 
 
 # Demo-only invitation codes. Never use these for a public deployment.
-DEMO_INVITES = {
-    "12A": "DEMO-12A",
-    "12B": "DEMO-12B",
-    "12C": "DEMO-12C",
-    "14A": "DEMO-14A",
-    "14B": "DEMO-14B",
-    "18A": "0000",
-    "32D": "DEMO-32D",
-}
+DEMO_INVITES = {seat: "0000" if seat == "18A" else f"DEMO-{seat}" for seat in CABIN_SEATS}
+
 
 def hash_invite_code(code: str) -> str:
     """Match the SHA-256 hashing method used by the authentication service."""
@@ -39,34 +33,34 @@ def now_ms() -> int:
     return time.time_ns() // 1_000_000
 
 
-def seed_seat_invites() -> int:
-    """Insert or reactivate demo seat invitations without duplicating rows."""
+def seed_seat_invites(*, reactivate: bool = False) -> int:
+    """Add missing demo invitations and optionally reactivate mapped seats without changing codes."""
     if os.environ.get("SORALINK_DEMO_SEED", "1").strip() == "0":
         print("Demo invitation seeding is disabled.")
         return 0
 
     timestamp = now_ms()
-    inserted_or_updated = 0
+    changed = 0
 
     with get_db() as connection:
-        with transaction(connection):
+        with transaction(connection, immediate=True):
             for seat_label, invite_code in DEMO_INVITES.items():
-                connection.execute(
+                result = connection.execute(
                     """
                     INSERT INTO seat_invites (
                         seat_label, invite_code_hash, is_active, created_at_ms
                     )
                     VALUES (?, ?, 1, ?)
-                    ON CONFLICT(seat_label) DO UPDATE SET
-                        invite_code_hash = excluded.invite_code_hash,
-                        is_active = 1
+                    ON CONFLICT(seat_label) DO UPDATE SET is_active = 1
+                    WHERE ? AND seat_invites.is_active = 0
                     """,
                     (
                         seat_label,
                         hash_invite_code(invite_code),
                         timestamp,
+                        reactivate,
                     ),
                 )
-                inserted_or_updated += 1
+                changed += result.rowcount
 
-    return inserted_or_updated
+    return changed

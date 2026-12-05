@@ -84,8 +84,47 @@ def init_db() -> None:
         if "crew_reply_id" not in columns:
             connection.execute("ALTER TABLE requests ADD COLUMN crew_reply_id TEXT")
         connection.commit()
+        _migrate_cancellation(connection)
     finally:
         connection.close()
+
+
+def _migrate_cancellation(connection: sqlite3.Connection) -> None:
+    # SQLite cannot alter CHECK constraints. Rebuild the two tables together.
+    connection.execute("PRAGMA foreign_keys = OFF")
+    connection.execute("PRAGMA legacy_alter_table = ON")
+    try:
+        with transaction(connection, immediate=True):
+            migrated = False
+            for table in ("requests", "request_events"):
+                definition = connection.execute(
+                    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+                ).fetchone()[0]
+                if "'CANCELLED'" in definition:
+                    continue
+                migrated = True
+                # Keep columns and constraints added by older cabin builds.
+                _, _, columns_sql = definition.partition("(")
+                if table == "requests":
+                    columns_sql = columns_sql.replace("'COMPLETED'", "'COMPLETED', 'CANCELLED'", 1)
+                    columns_sql = columns_sql.replace("status = 'PENDING'", "status IN ('PENDING', 'CANCELLED')", 1)
+                else:
+                    columns_sql = columns_sql.replace("'FOLLOW_UP_REQUESTED'", "'FOLLOW_UP_REQUESTED', 'CANCELLED'", 1)
+                connection.execute(f"CREATE TABLE {table}_new ({columns_sql}")
+                connection.execute(f"INSERT INTO {table}_new SELECT * FROM {table}")
+                dependents = connection.execute(
+                    "SELECT sql FROM sqlite_master WHERE type IN ('index', 'trigger') AND tbl_name = ? AND sql IS NOT NULL",
+                    (table,),
+                ).fetchall()
+                connection.execute(f"DROP TABLE {table}")
+                connection.execute(f"ALTER TABLE {table}_new RENAME TO {table}")
+                for dependent in dependents:
+                    connection.execute(dependent[0])
+            if migrated and connection.execute("PRAGMA foreign_key_check").fetchone():
+                raise sqlite3.IntegrityError("Foreign key violation in request schema")
+    finally:
+        connection.execute("PRAGMA legacy_alter_table = OFF")
+        connection.execute("PRAGMA foreign_keys = ON")
 
 
 @contextmanager

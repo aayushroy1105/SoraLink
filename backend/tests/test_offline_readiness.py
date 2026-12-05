@@ -143,9 +143,18 @@ def test_demo_database_seeding(initialized_db: Path, db_connection: sqlite3.Conn
         assert seat in seeded_seats, f"Demo seat {seat} was not seeded"
         assert seeded_seats[seat] == 1, f"Demo seat {seat} must be active"
 
+    db_connection.execute(
+        "UPDATE seat_invites SET invite_code_hash = ?, is_active = 0 WHERE seat_label = '18A'",
+        ("custom-test-hash",),
+    )
+
     # Re-running seed must be idempotent and not raise IntegrityError
     count_second = seed_seat_invites()
-    assert count_second == len(DEMO_INVITES)
+    assert count_second == 0
+    existing = db_connection.execute(
+        "SELECT invite_code_hash, is_active FROM seat_invites WHERE seat_label = '18A'"
+    ).fetchone()
+    assert tuple(existing) == ("custom-test-hash", 0)
 
     cursor = db_connection.execute("SELECT COUNT(*) FROM seat_invites")
     assert cursor.fetchone()[0] == len(DEMO_INVITES), "Seeding again must not create duplicate seat records"
@@ -157,3 +166,57 @@ def test_test_isolation_does_not_touch_production_database(isolated_db_path: Pat
     assert current_path == isolated_db_path
     assert current_path != database.DEFAULT_DB_PATH
     assert "soralink_test.db" in str(current_path)
+
+
+def test_demo_invitation_repair_reactivates_without_replacing_custom_code(initialized_db):
+    seed_seat_invites()
+    with database.get_db() as connection:
+        connection.execute(
+            "UPDATE seat_invites SET invite_code_hash = ?, is_active = 0 WHERE seat_label = '22F'",
+            ("custom-test-hash",),
+        )
+
+    assert seed_seat_invites(reactivate=True) == 1
+    assert seed_seat_invites(reactivate=True) == 0
+    with database.get_db() as connection:
+        row = connection.execute(
+            "SELECT invite_code_hash, is_active FROM seat_invites WHERE seat_label = '22F'"
+        ).fetchone()
+    assert tuple(row) == ("custom-test-hash", 1)
+
+
+def test_cancellation_schema_upgrade_preserves_existing_request_and_events(initialized_db):
+    from soralink.auth.service import authenticate_passenger
+    from soralink.services import requests_service
+
+    with database.get_db() as connection:
+        connection.execute("PRAGMA foreign_keys = OFF")
+        for table in ("request_events", "requests"):
+            connection.execute(f"DROP TABLE {table}")
+        schema = database.SCHEMA_PATH.read_text()
+        connection.executescript(
+            schema.replace(",\n                                'CANCELLED'", "")
+            .replace("status IN ('PENDING', 'CANCELLED')", "status = 'PENDING'")
+            .replace(",\n            'CANCELLED'", "")
+        )
+        connection.execute("ALTER TABLE requests ADD COLUMN legacy_note TEXT DEFAULT 'legacy'")
+        connection.executescript("""
+            CREATE TABLE legacy_audit (request_id TEXT);
+            CREATE TRIGGER legacy_event AFTER INSERT ON request_events BEGIN
+                INSERT INTO legacy_audit SELECT id FROM requests WHERE id = NEW.request_id;
+            END;
+        """)
+    seed_seat_invites()
+    session = authenticate_passenger("18A", "0000")["session"]
+    request_id = requests_service.create_request(session, "water_request", notes="Keep this note")["id"]
+    before = requests_service.get_request_events(request_id)
+    init_db()
+    init_db()
+    assert requests_service.get_request_by_id(request_id)["notes"] == "Keep this note"
+    assert requests_service.get_request_events(request_id) == before
+    assert requests_service.cancel_request(session, request_id)["status"] == "CANCELLED"
+    assert requests_service.get_request_events(request_id)[-1]["event_type"] == "CANCELLED"
+    with database.get_db() as connection:
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert connection.execute("SELECT legacy_note FROM requests").fetchone()[0] == "legacy"
+        assert connection.execute("SELECT count(*) FROM legacy_audit").fetchone()[0] == 2

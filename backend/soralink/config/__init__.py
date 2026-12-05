@@ -20,7 +20,7 @@ class Config:
     # Application
     APP_NAME = "SoraLink"
     ENV = os.environ.get("SORALINK_ENV", "development").strip().lower()
-    DEBUG = _env_bool("SORALINK_DEBUG", ENV == "development")
+    DEBUG = _env_bool("SORALINK_DEBUG", False)
     TESTING = _env_bool("SORALINK_TESTING", False)
 
     # Flask session signing. Set a strong random value outside development.

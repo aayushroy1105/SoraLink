@@ -1,11 +1,11 @@
 """Publish request creation after the database commit."""
 
-from . import socketio
+from .events import publish
 
 
 def request_created(created):
     # Emit Socket.IO notifications only after durable database commit
-    socketio.emit(
+    publish(
         "request_created",
         {
             "request": {
@@ -26,7 +26,7 @@ def request_created(created):
         if created.get("seat_label")
         else f"passenger:{created['session_id']}"
     )
-    socketio.emit(
+    publish(
         "request_updated",
         {
             "request_id": created["id"],

@@ -1,6 +1,6 @@
 # Install and verify local models
 
-Use the [Python 3.13.18 AI environment](../README.md#install). Provision weights before disconnecting the host from the internet. Keep the full exports private and outside Git.
+Use the [Python 3.13 AI environment](../README.md#3-prepare-the-python-environment). Provision weights before disconnecting the host from the internet. Keep the full exports private and outside Git.
 
 | Directory | Required export |
 | --- | --- |
@@ -33,4 +33,12 @@ PY
 
 An `UNAVAILABLE` result indicates missing files or a load failure. Check the full directory contents, `pip check`, and the hardware's available runtime. Use the [browser checklist](../docs/offline-cabin-test.md) to verify actual recorded audio and the crew announcement path.
 
-The verified MacBook inference environment uses PyTorch 2.10.0, Faster-Whisper 1.2.1, CTranslate2 4.8.3, PyAV 18.1.1, SetFit 1.2.0, sentence-transformers 6.2.0, Transformers 5.20.2, scikit-learn 1.9.1, and NumPy 2.5.4. The exported classifier depends on a compatible scikit-learn runtime. Restore the verified versions if a newer install fails to load the head.
+The verified Apple Silicon and Python 3.13 inference environment uses PyTorch 2.15.0, Faster-Whisper 1.2.1, CTranslate2 4.8.3, PyAV 18.1.1, SetFit 1.2.0, sentence-transformers 6.2.0, Transformers 5.20.2, scikit-learn 1.9.1, and NumPy 2.5.4. The PyTorch dependency is pinned. The exported classifier also depends on a compatible scikit-learn runtime.
+
+## Model trust and PyTorch advisories
+
+Use operator-provisioned exports from a trusted source. The SetFit adapter checks for `model_head.pkl` and loads the configured local directory through `SetFitModel.from_pretrained(..., local_files_only=True)`. SetFit loads the scikit-learn head with `joblib.load`, which requires trusting the artifact. The Whisper adapter checks for `model.bin` and `tokenizer.json` and initializes the local CTranslate2 export with `local_files_only=True`.
+
+Passenger voice and crew transcription accept recorded audio. These routes pass audio data to the configured adapters. Model paths come from operator configuration. The app has no model upload endpoint and does not call `torch.jit.script` or `torch.export.load` or load `.pt2` archives.
+
+PyTorch 2.15.0 is above the published fixed version for CVE-2025-3000. The CVE-2026-4538 record lists 2.10.0 as the last affected release and links an upstream pull request. Until a released upstream fix can be confirmed, treat the broader `.pt2` loading risk as unresolved. SoraLink does not exercise that loading path. Keep `.pt2` archives and untrusted serialized files out of the application model workflow.

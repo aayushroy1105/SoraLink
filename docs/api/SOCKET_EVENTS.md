@@ -42,6 +42,8 @@ On every Socket.IO connection:
 6. Reject invalid sessions.
 7. Send a connection-ready notification only after authorization succeeds.
 
+Authenticate with the Socket.IO auth payload, the Authorization header, or the session cookie. Keep bearer tokens out of the URL. Successful REST logout disconnects the sockets associated with that session. Session expiry disconnects idle sockets and blocks private delivery even if the disconnect timer has not run yet.
+
 On reconnection:
 
 1. Repeat the complete authentication and room-assignment procedure.

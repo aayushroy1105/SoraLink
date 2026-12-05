@@ -1,4 +1,4 @@
-import { defineConfig, loadEnv, type HtmlTagDescriptor, type Plugin } from "vite"
+import { defineConfig, loadEnv, type HtmlTagDescriptor, type Plugin, type ProxyOptions } from "vite"
 import react from "@vitejs/plugin-react"
 import tailwindcss from "@tailwindcss/vite"
 import fs from "node:fs"
@@ -23,8 +23,19 @@ export default defineConfig(({ mode }) => {
   const https = certPath && keyPath
     ? { cert: fs.readFileSync(certPath), key: fs.readFileSync(keyPath) }
     : undefined
-  const proxy = {
-    "/api": { target, changeOrigin: true },
+  const proxy: Record<string, ProxyOptions> = {
+    "/api": {
+      target,
+      changeOrigin: true,
+      configure(server) {
+        server.on("proxyReq", (outgoing, incoming) => {
+          outgoing.removeHeader("X-SoraLink-Client-IP")
+          if (incoming.socket.remoteAddress) {
+            outgoing.setHeader("X-SoraLink-Client-IP", incoming.socket.remoteAddress)
+          }
+        })
+      },
+    },
     "/socket.io": { target, ws: true },
   }
 

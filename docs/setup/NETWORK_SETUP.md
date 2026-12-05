@@ -58,7 +58,7 @@ If the existing CA stays trusted, renewal of the leaf needs no CA reinstall. Res
 
 ## Start in two terminals
 
-Set `SORALINK_COOKIE_SECURE=1` and the private crew code in the root `.env`. Use a clone-specific absolute path if the project lives elsewhere. Check that each terminal prints the expected Wi-Fi IP before launch.
+Open both terminals inside your SoraLink checkout. Set `SORALINK_COOKIE_SECURE=1` and the private crew code in the root `.env`. Confirm the Wi-Fi interface and address before launch.
 
 **Terminal 1 · Flask**
 

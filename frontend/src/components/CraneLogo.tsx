@@ -4,14 +4,12 @@ interface CraneLogoProps {
   className?: string
   size?: "sm" | "md" | "lg"
   showWordmark?: boolean
-  showHanko?: boolean
 }
 
 export const CraneLogo: React.FC<CraneLogoProps> = ({
   className = "",
   size = "md",
   showWordmark = true,
-  showHanko = true,
 }) => {
   const emblemSizes = {
     sm: "w-8 h-8",
@@ -46,15 +44,10 @@ export const CraneLogo: React.FC<CraneLogoProps> = ({
         <div className="flex flex-col min-w-0">
           <div className="flex items-center gap-1.5">
             <span
-              className={`font-['Plus_Jakarta_Sans',sans-serif] font-bold tracking-tight text-[#202124] ${wordmarkSizes[size]} leading-none`}
+              className={`font-['Plus_Jakarta_Sans',sans-serif] font-bold tracking-tight text-ink ${wordmarkSizes[size]} leading-none`}
             >
-              Sora<span className="text-[#C8102E]">Link</span>
+              Sora<span className="text-accent">Link</span>
             </span>
-            {showHanko && (
-              <span className="hidden min-[360px]:inline-flex items-center justify-center px-1.5 py-0.5 rounded-xs bg-[#C8102E] text-white text-[9px] font-['Noto_Serif_JP',serif] font-bold tracking-widest leading-none border border-[#8F0A20] select-none shadow-2xs">
-                空連
-              </span>
-            )}
           </div>
         </div>
       )}

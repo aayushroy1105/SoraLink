@@ -1,3 +1,8 @@
+from ipaddress import IPv6Address, ip_address, ip_network
+from math import ceil
+from threading import Lock
+from time import monotonic
+
 from flask import request
 
 from soralink.auth import service as auth_service
@@ -6,6 +11,50 @@ from .responses import failure, success
 
 
 def register(app):
+    attempts = {}
+    attempts_lock = Lock()
+
+    def authenticate(role, verify, *credentials):
+        peer = ip_address(request.remote_addr or "127.0.0.1")
+        if isinstance(peer, IPv6Address) and peer.ipv4_mapped:
+            peer = peer.ipv4_mapped
+        if peer.is_loopback:
+            # The local Vite proxy replaces this header with the TCP peer address.
+            try:
+                peer = ip_address(request.headers.get("X-SoraLink-Client-IP", str(peer)))
+            except ValueError:
+                pass
+        if isinstance(peer, IPv6Address):
+            peer = peer.ipv4_mapped or ip_network((peer, 64), strict=False)
+        key = (role, peer)
+
+        with attempts_lock:
+            now = monotonic()
+            for identity, (_, until) in list(attempts.items()):
+                if until <= now:
+                    del attempts[identity]
+            count, until = attempts.get(key, (0, now + 60))
+            if count >= 5:
+                response, status = failure("Too many login attempts. Try again shortly.", 429, "LOGIN_THROTTLED")
+                response.headers["Retry-After"] = str(ceil(until - now))
+                return response, status
+            try:
+                result = verify(*credentials)
+            except auth_service.AuthenticationError as exc:
+                count += 1
+                attempts[key] = (count, now + 60 if count == 5 else until)
+                return failure(str(exc), 401, "INVALID_CREDENTIALS")
+            attempts.pop(key, None)
+
+        session = result["session"]
+        data = {"role": role, "session_id": session["id"]}
+        if role == "crew":
+            data["crew_id"] = session["id"]
+        else:
+            data["seat_label"] = session["seat_label"]
+        response, status = success(data, 200)
+        return _apply_session_cookie(response, result["token"]), status
+
     @app.post("/api/auth/passenger")
     def passenger_login():
         if not request.is_json:
@@ -20,16 +69,7 @@ def register(app):
         if not seat_label or not demo_code or not isinstance(seat_label, str) or not isinstance(demo_code, str):
             return failure("seat_label and demo_code are required strings", 400, "BAD_REQUEST")
 
-        try:
-            result = auth_service.authenticate_passenger(seat_label, demo_code)
-            resp, status = success({
-                "role": "passenger",
-                "seat_label": result["session"]["seat_label"],
-                "session_id": result["session"]["id"],
-            }, 200)
-            return _apply_session_cookie(resp, result["token"]), status
-        except auth_service.AuthenticationError as exc:
-            return failure(str(exc), 401, "INVALID_CREDENTIALS")
+        return authenticate("passenger", auth_service.authenticate_passenger, seat_label, demo_code)
 
     @app.post("/api/auth/crew")
     def crew_login():
@@ -51,16 +91,7 @@ def register(app):
         if not isinstance(username, str) or not isinstance(password, str):
             return failure("username and password must be strings", 400, "BAD_REQUEST")
 
-        try:
-            result = auth_service.authenticate_crew(username, password)
-            resp, status = success({
-                "role": "crew",
-                "crew_id": result["session"]["id"],
-                "session_id": result["session"]["id"],
-            }, 200)
-            return _apply_session_cookie(resp, result["token"]), status
-        except auth_service.AuthenticationError as exc:
-            return failure(str(exc), 401, "INVALID_CREDENTIALS")
+        return authenticate("crew", auth_service.authenticate_crew, username, password)
 
     @app.get("/api/auth/me")
     @authenticated()

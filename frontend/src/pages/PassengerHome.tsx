@@ -15,7 +15,7 @@ type PassengerHomeProps = {
   activeBroadcast: PABroadcast | null
   myRequests: PassengerRequest[]
   onVoiceConfirmed: (request: PassengerRequest) => void
-  handleCancelRequest: (id: string) => void
+  handleCancelRequest: (id: string) => Promise<void>
   handleCreateRequest: (data: {
     category: RequestCategory
     subDetails: string
@@ -77,11 +77,11 @@ export function PassengerHome({
         <div className="min-w-0 space-y-6">
           {/* Heading & Hospitality Subtitle */}
           <section className="text-left space-y-1 pt-1">
-            <h1 className="font-['Noto_Serif_JP',serif] text-2xl sm:text-3xl font-bold tracking-tight text-[#202124] leading-tight">
+            <h1 className="font-['Noto_Serif_JP',serif] text-2xl sm:text-3xl font-bold tracking-tight text-ink leading-tight">
               {t.heading}
             </h1>
 
-            <p className="text-xs sm:text-sm text-[#5F6368] leading-relaxed max-w-xl font-normal">
+            <p className="text-xs sm:text-sm text-muted leading-relaxed max-w-xl font-normal">
               {t.supportingText}
             </p>
           </section>
@@ -138,9 +138,9 @@ export function PassengerHome({
                 playSoftTap()
                 setIsTypedModalOpen(true)
               }}
-              className="w-full min-h-12 py-2.5 px-4 rounded-xl bg-white hover:bg-[#FAF8F3] border border-[#202124]/[0.08] text-[#202124] text-xs font-semibold shadow-2xs hover:shadow-xs transition-all flex items-center justify-center gap-2 active:scale-[0.99] cursor-pointer"
+              className="w-full min-h-12 py-2.5 px-4 rounded-xl bg-surface hover:bg-page border border-line/[0.08] text-ink text-xs font-semibold shadow-2xs hover:shadow-xs transition-all flex items-center justify-center gap-2 active:scale-[0.99] cursor-pointer"
             >
-              <Edit3 className="w-4 h-4 text-[#5F6368]" />
+              <Edit3 className="w-4 h-4 text-muted" />
               <span>{t.typedButton}</span>
             </button>
           </section>

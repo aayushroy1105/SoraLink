@@ -411,9 +411,9 @@ def test_socketio_notifications_emitted_only_after_commit(app, client: FlaskClie
 
     emitted_events: list[dict[str, Any]] = []
 
-    from soralink.realtime import socketio
+    from soralink.routes import broadcasts
 
-    original_emit = socketio.emit
+    original_emit = broadcasts.publish
 
     def spy_emit(event: str, *args: Any, **kwargs: Any):
         # Assert database state at the precise moment of emission
@@ -447,7 +447,7 @@ def test_socketio_notifications_emitted_only_after_commit(app, client: FlaskClie
         emitted_events.append({"event": event, "args": args, "kwargs": kwargs})
         return original_emit(event, *args, **kwargs)
 
-    monkeypatch.setattr(socketio, "emit", spy_emit)
+    monkeypatch.setattr(broadcasts, "publish", spy_emit)
 
     # Create broadcast
     res_create = client.post(
@@ -478,12 +478,12 @@ def test_no_socketio_notification_on_persistence_failure(app, client: FlaskClien
     """If database persistence fails, no Socket.IO notification is emitted."""
     _login_crew(client)
 
-    from soralink.realtime import socketio
+    from soralink.routes import broadcasts
 
     emitted_events: list[str] = []
     monkeypatch.setattr(
-        socketio,
-        "emit",
+        broadcasts,
+        "publish",
         lambda event, *args, **kwargs: emitted_events.append(event),
     )
 

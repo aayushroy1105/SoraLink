@@ -61,6 +61,87 @@ def _login_crew(client: FlaskClient) -> dict[str, Any]:
 # 1. Socket.IO Connection Authentication and Validation
 # ============================================================================
 
+@pytest.mark.parametrize("token_in_query", [False, True])
+def test_socket_bearer_token_transport(app, client, token_in_query):
+    login = client.post("/api/auth/passenger", json={"seat_label": "18A", "demo_code": "0000"})
+    token = login.headers["X-Session-Token"]
+    if token_in_query:
+        socket = socketio.test_client(app, query_string=f"token={token}")
+        assert not socket.is_connected()
+    else:
+        socket = socketio.test_client(app, auth={"token": token})
+        assert socket.is_connected()
+        socket.get_received()
+        socket.emit("request_resync")
+        assert [event["name"] for event in socket.get_received()] == ["state_resync_required"]
+        socket.disconnect()
+
+
+def test_logout_disconnects_all_sockets_for_the_session(app, client):
+    _login_passenger(client)
+    crew = app.test_client()
+    _login_crew(crew)
+    sockets = [socketio.test_client(app, flask_test_client=client) for _ in range(2)]
+    crew_socket = socketio.test_client(app, flask_test_client=crew)
+    assert all(socket.is_connected() for socket in [*sockets, crew_socket])
+
+    assert client.post("/api/auth/logout").status_code == 200
+
+    assert all(not socket.is_connected() for socket in sockets)
+    assert crew_socket.is_connected()
+    crew_socket.disconnect()
+
+
+@pytest.mark.parametrize("role", ["passenger", "crew"])
+def test_connected_socket_expires_before_private_delivery(app, client, monkeypatch, role):
+    from soralink.auth import service as auth_service
+    from soralink.realtime.events import publish
+
+    now = now_ms()
+    monkeypatch.setattr(auth_service, "_now_ms", lambda: now)
+    monkeypatch.setattr(auth_service, "_session_ttl_ms", lambda: 1000)
+    token = auth_service._new_session(role=role, seat_label="18A" if role == "passenger" else None)["token"]
+    expired = socketio.test_client(app, auth={"token": token})
+    assert expired.is_connected()
+    expired.get_received()
+    now += 1000
+    valid_token = auth_service._new_session(role=role, seat_label="18A" if role == "passenger" else None)["token"]
+    valid = socketio.test_client(app, auth={"token": valid_token})
+    valid.get_received()
+    room = "crew:dashboard" if role == "crew" else "passenger:seat:18A"
+
+    publish("request_updated", {"request_id": "fixture"}, to=room)
+
+    assert not expired.is_connected()
+    assert not expired.queue
+    assert [event["name"] for event in valid.get_received()] == ["request_updated"]
+    assert not socketio.test_client(app, auth={"token": token}).is_connected()
+    valid.disconnect()
+
+
+def test_idle_session_timer_removes_room_membership(app, monkeypatch):
+    from threading import Event
+
+    from soralink.auth import service as auth_service
+
+    monkeypatch.setattr(auth_service, "_session_ttl_ms", lambda: 200)
+    disconnected = Event()
+    server = socketio.server
+    original_disconnect = server.disconnect
+
+    def record_disconnect(*args, **kwargs):
+        original_disconnect(*args, **kwargs)
+        disconnected.set()
+
+    monkeypatch.setattr(server, "disconnect", record_disconnect)
+    token = auth_service._new_session(role="crew")["token"]
+    socket = socketio.test_client(app, auth={"token": token})
+    assert socket.is_connected()
+    assert disconnected.wait(2)
+    assert not socket.is_connected()
+    assert not list(server.manager.get_participants("/", "crew:dashboard"))
+
+
 def test_engineio_accepts_only_configured_lan_browser_origin(seeded_db, monkeypatch):
     from soralink import create_app
 
@@ -294,10 +375,9 @@ def test_crew_reconnect_recovers_missed_request_created(app: Flask):
     assert urgent_req_id in req_ids
     assert routine_req_id in req_ids
 
-    # Urgency ordering verified: urgent medical_help appears before routine water_request
-    urgent_idx = req_ids.index(urgent_req_id)
-    routine_idx = req_ids.index(routine_req_id)
-    assert urgent_idx < routine_idx
+    assert requests_list == sorted(
+        requests_list, key=lambda item: (item["created_at_ms"], item["id"]), reverse=True
+    )
 
     sock_crew_reconnected.disconnect()
 
@@ -630,3 +710,113 @@ def test_passenger_replies_endpoint(app: Flask, client: FlaskClient):
     assert "messages" in data["crew_responses"]["request_received"]
     assert "en" in data["crew_responses"]["request_received"]["messages"]
     assert "ja" in data["crew_responses"]["request_received"]["messages"]
+
+
+@pytest.mark.parametrize("intent_id", list(requests_service.load_intent_catalog()))
+def test_context_reply_catalog_and_delivery_for_every_intent(app, intent_id):
+    catalog = requests_service.load_crew_responses()
+    specific = [(key, reply) for key, reply in catalog.items() if reply.get("applies_to") == intent_id]
+    common = [key for key, reply in catalog.items() if reply.get("applies_to") == "all"]
+    assert len(specific) == 1
+    assert len(common) == 4
+    reply_id, reply = specific[0]
+    assert all(reply["labels"][language] and reply["messages"][language] for language in ("en", "ja"))
+
+    passenger = app.test_client()
+    _login_passenger(passenger)
+    crew = app.test_client()
+    _login_crew(crew)
+    socket = socketio.test_client(app, flask_test_client=passenger)
+    created = passenger.post("/api/requests", json={"intent_id": intent_id}).json["data"]
+    url = f"/api/crew/requests/{created['id']}/acknowledge"
+    wrong_id = next(key for key, entry in catalog.items()
+                    if entry.get("applies_to") not in (None, "all", intent_id))
+    rejected = crew.post(url, json={"response_id": wrong_id})
+    assert rejected.status_code == 400
+    assert passenger.get("/api/passenger/state").json["data"]["requests"][0]["status"] == "PENDING"
+
+    sent = crew.post(url, json={"response_id": reply_id})
+    assert sent.status_code == 200
+    saved = sent.json["data"]["request"]
+    assert saved["status"] == "ACKNOWLEDGED"
+    assert saved["priority"] == created["priority"]
+    events = [event for event in socket.get_received() if event["name"] == "crew_reply"]
+    assert events[0]["args"][0]["labels"] == reply["messages"]
+
+    restored = passenger.get("/api/passenger/state").json["data"]["requests"][0]
+    assert restored["crew_reply_id"] == reply_id
+    assert restored["crew_reply_text_ja"] == reply["messages"]["ja"]
+    assert crew.post(url, json={"response_id": common[0]}).json["data"]["request"]["status"] == "ACKNOWLEDGED"
+    socket.disconnect()
+
+
+def test_passenger_cancellation_persists_and_notifies_crew_and_seat(app):
+    passenger = app.test_client()
+    other = app.test_client()
+    crew = app.test_client()
+    _login_passenger(passenger)
+    _login_passenger(other, "12A", "DEMO-12A")
+    _login_crew(crew)
+    same_seat = socketio.test_client(app, flask_test_client=passenger)
+    crew_socket = socketio.test_client(app, flask_test_client=crew)
+    other_socket = socketio.test_client(app, flask_test_client=other)
+    item = passenger.post("/api/requests", json={"intent_id": "water_request"}).json["data"]
+    request_id = item["id"]
+    url = f"/api/requests/{request_id}/cancel"
+    for sock in (same_seat, crew_socket, other_socket):
+        sock.get_received()
+    assert other.post(url).status_code == 404
+    assert passenger.post(url).json["data"]["request"]["status"] == "CANCELLED"
+    assert passenger.post(url).status_code == 200
+    for sock in (same_seat, crew_socket):
+        updates = [event["args"][0] for event in sock.get_received() if event["name"] == "request_updated"]
+        assert [(event["request_id"], event["status"]) for event in updates] == [(request_id, "CANCELLED")]
+    assert not other_socket.get_received()
+    assert passenger.get("/api/passenger/state").json["data"]["requests"][0]["status"] == "CANCELLED"
+    assert crew.get("/api/crew/requests").json["data"]["requests"] == []
+    assert crew.get("/api/crew/requests?include_completed=1").json["data"]["requests"][0]["id"] == request_id
+    next_request = passenger.post("/api/requests", json={"intent_id": "water_request"})
+    assert next_request.status_code == 201
+    new_id = next_request.json["data"]["id"]
+    assert crew.post(f"/api/crew/requests/{new_id}/acknowledge").status_code == 200
+    assert passenger.post(f"/api/requests/{new_id}/cancel").status_code == 409
+    assert crew.post(f"/api/crew/requests/{new_id}/complete").status_code == 200
+    assert passenger.post(f"/api/requests/{new_id}/cancel").status_code == 409
+    for sock in (same_seat, crew_socket, other_socket):
+        sock.disconnect()
+
+
+def test_all_reply_translations_match_the_language_selector():
+    import re
+    from pathlib import Path
+
+    def unique_keys(pairs):
+        result = dict(pairs)
+        assert len(result) == len(pairs), f"Duplicate catalogue key: {[key for key, _ in pairs]}"
+        return result
+
+    root = Path(__file__).resolve().parents[2]
+    selector = (root / "frontend/src/components/Header.tsx").read_text()
+    definitions = (root / "frontend/src/utils/translations.ts").read_text()
+    locales = set(re.findall(r'\{ code: "([a-z]+)"', selector))
+    assert locales == set(re.findall(r"^  ([a-z]{2}): \{", definitions, re.MULTILINE))
+    published = {key: entry for key, entry in requests_service.load_crew_responses().items() if entry.get("applies_to")}
+    locale_type = next(line for line in (root / "frontend/src/types/index.ts").read_text().splitlines()
+                       if line.startswith("export type Language ="))
+    assert locales == set(re.findall(r'"([a-z]+)"', locale_type))
+    json.loads((root / "data/catalog/crew_responses.json").read_text(), object_pairs_hook=unique_keys)
+
+    expected = {
+        f"reply_{intent}_received": intent for intent in requests_service.load_intent_catalog()
+    }
+    expected.update({
+        "reply_common_received": "all",
+        "reply_common_assist": "all",
+        "reply_common_wait": "all",
+        "reply_common_check": "all",
+    })
+    assert {key: entry["applies_to"] for key, entry in published.items()} == expected
+    for key, entry in published.items():
+        for field in ("labels", "messages"):
+            assert set(entry[field]) == locales, (key, field)
+            assert all(text.strip() and (lang == "en" or text != entry[field]["en"]) for lang, text in entry[field].items()), (key, field)

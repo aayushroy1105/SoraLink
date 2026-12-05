@@ -1,7 +1,7 @@
 // SoraLink Canonical Datasets conforming strictly to Master Implementation Plan v1.1
 // Contracts: docs/INTENT_CATALOG.md, docs/API_CONTRACT.md, Part 7, Part 13, Part 14
 
-import { PACard, CrewResponse, IntentMetadata, RequestCategory, Language, Priority } from "../types"
+import { PACard, PassengerRequest, IntentMetadata, RequestCategory, Language, Priority } from "../types"
 import crewResponses from "../../../data/catalog/crew_responses.json"
 
 // Approved Public Announcement cards (Master Implementation Plan Section 14.1)
@@ -180,27 +180,40 @@ export const APPROVED_PA_CARDS: PACard[] = [
   },
 ]
 
-// Approved Predefined Crew Responses (Master Implementation Plan Section 13.3 & 9.10)
-const replyIds = ["reply_water_coming", "reply_on_the_way", "reply_shortly", "reply_assist_coming"] as const
+type CatalogReply = {
+  applies_to?: string
+  label: string
+  labels?: Partial<Record<Language, string>>
+  messages: Partial<Record<Language, string>> & { en: string }
+}
 
-export const APPROVED_CREW_RESPONSES: CrewResponse[] = replyIds.map((reply_id) => {
-  const { labels, messages } = crewResponses.responses[reply_id]
+const replyCatalog: Record<string, CatalogReply> = crewResponses.responses
+
+export function getLocalizedCrewReply(
+  request: Pick<PassengerRequest, "crew_reply_id" | "crew_reply_text_en" | "crew_reply_text_ja">,
+  language: Language,
+) {
+  const messages = request.crew_reply_id ? replyCatalog[request.crew_reply_id]?.messages : undefined
+  const localized = messages?.[language] ?? (language === "ja" ? request.crew_reply_text_ja : undefined)
+  return localized
+    ? { text: localized, language }
+    : { text: messages?.en ?? request.crew_reply_text_en, language: "en" as const }
+}
+
+export function getCrewReplyGroups(intentId: string, language: Language) {
+  const replies = Object.entries(replyCatalog)
+    .filter(([, entry]) => entry.applies_to && (entry.applies_to === "all" || entry.applies_to === intentId))
+    .map(([id, entry]) => ({
+      id,
+      scope: entry.applies_to,
+      label: entry.labels?.[language] ?? entry.label,
+      message: entry.messages[language] ?? entry.messages.en,
+    }))
   return {
-    reply_id,
-    label_en: labels.en,
-    label_ja: labels.ja,
-    label_zh: labels.zh,
-    label_hi: labels.hi,
-    label_ta: labels.ta,
-    label_mr: labels.mr,
-    text_en: messages.en,
-    text_ja: messages.ja,
-    text_zh: messages.zh,
-    text_hi: messages.hi,
-    text_ta: messages.ta,
-    text_mr: messages.mr,
+    specific: replies.filter((reply) => reply.scope !== "all"),
+    common: replies.filter((reply) => reply.scope === "all"),
   }
-})
+}
 
 // The 4 Canonical Visual Request Cards allowed on Passenger Homepage (Section 13.1 Screen B)
 export const CANONICAL_VISUAL_CATEGORIES: RequestCategory[] = [

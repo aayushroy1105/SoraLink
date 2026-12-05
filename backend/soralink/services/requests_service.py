@@ -16,7 +16,7 @@ from soralink.database import get_db, transaction
 INTENTS_PATH = CATALOG_DIR / "intents.json"
 CREW_RESPONSES_PATH = CATALOG_DIR / "crew_responses.json"
 
-VALID_STATUSES = {"PENDING", "ACKNOWLEDGED", "COMPLETED"}
+VALID_STATUSES = {"PENDING", "ACKNOWLEDGED", "COMPLETED", "CANCELLED"}
 MAX_NOTE_LENGTH = 120
 
 
@@ -30,6 +30,10 @@ class InvalidIntentError(RequestServiceError):
 
 class InvalidNotesError(RequestServiceError):
     """The supplied note cannot be stored as request text."""
+
+
+class InvalidCrewReplyError(RequestServiceError):
+    """The reply is unknown or scoped to another intent."""
 
 
 class RequestNotFoundError(RequestServiceError):
@@ -369,7 +373,7 @@ def list_crew_requests(
     *,
     include_completed: bool = False,
 ) -> list[dict[str, Any]]:
-    """Return requests in urgent-first, FIFO-within-priority order."""
+    """Return requests in descending order of creation."""
     _require_crew(crew_session)
 
     if include_completed:
@@ -383,10 +387,7 @@ def list_crew_requests(
             SELECT *
             FROM requests
             {status_filter}
-            ORDER BY
-                CASE priority WHEN 'urgent' THEN 0 ELSE 1 END,
-                created_at_ms ASC,
-                id ASC
+            ORDER BY created_at_ms DESC, id DESC
             """
         ).fetchall()
 
@@ -437,6 +438,13 @@ def acknowledge_request(
         if request["status"] not in ("PENDING", "ACKNOWLEDGED"):
             raise InvalidTransitionError("Only active requests can be acknowledged")
 
+        if response_id is not None:
+            reply = load_crew_responses().get(response_id) if isinstance(response_id, str) else None
+            if reply is None:
+                raise InvalidCrewReplyError("Unknown crew reply")
+            if reply.get("applies_to") not in (None, "all", request["intent_id"]):
+                raise InvalidCrewReplyError("Crew reply does not match this request type")
+
         acknowledged = request["status"] == "PENDING"
         reply_updated = response_id is not None and response_id != request["crew_reply_id"]
         if acknowledged or reply_updated:
@@ -469,6 +477,32 @@ def acknowledge_request(
         return result
 
 
+
+def cancel_request(passenger_session: dict, request_id: str) -> dict:
+    session_id, seat_label = _require_passenger(passenger_session)
+    with get_db() as connection, transaction(connection, immediate=True):
+        item = _get_request(connection, request_id)
+        if item["seat_label"] != seat_label:
+            raise RequestNotFoundError("Request not found")
+        if item["status"] == "CANCELLED":
+            return {**_request_from_row(item), "was_updated": False}
+        if item["status"] != "PENDING":
+            raise InvalidTransitionError("Only pending requests can be cancelled")
+        timestamp = max(now_ms(), item["updated_at_ms"])
+        connection.execute(
+            "UPDATE requests SET status = 'CANCELLED', updated_at_ms = ? WHERE id = ?",
+            (timestamp, request_id),
+        )
+        connection.execute(
+            """
+            INSERT INTO request_events (request_id, actor_session_id, event_type, created_at_ms)
+            VALUES (?, ?, 'CANCELLED', ?)
+            """,
+            (request_id, session_id, timestamp),
+        )
+        return {**_request_from_row(_get_request(connection, request_id)), "was_updated": True}
+
+
 def complete_request(
     crew_session: dict[str, Any],
     request_id: str,
@@ -478,7 +512,7 @@ def complete_request(
     timestamp = now_ms()
 
     with get_db() as connection:
-        with transaction(connection):
+        with transaction(connection, immediate=True):
             request = _get_request(connection, request_id)
 
             if request["status"] == "COMPLETED":
@@ -544,7 +578,7 @@ def request_follow_up(
     timestamp = now_ms()
 
     with get_db() as connection:
-        with transaction(connection):
+        with transaction(connection, immediate=True):
             request = connection.execute(
                 """
                 SELECT *
@@ -557,9 +591,9 @@ def request_follow_up(
             if request is None:
                 raise RequestNotFoundError("Request not found")
 
-            if request["status"] == "COMPLETED":
+            if request["status"] not in ("PENDING", "ACKNOWLEDGED"):
                 raise InvalidTransitionError(
-                    "A completed request cannot receive a follow-up"
+                    "Only active requests can receive a follow-up"
                 )
 
             connection.execute(

@@ -5,6 +5,7 @@
 
 import { io, Socket } from "socket.io-client"
 import { isCrewRoute } from "../utils/routes"
+import { getSessionToken } from "./api"
 
 type SocketEventHandler = (...args: any[]) => void
 
@@ -22,9 +23,8 @@ class SocketService {
       this.socket = null
     }
 
-    const token = explicitToken || (isCrewRoute()
-      ? sessionStorage.getItem("soralink_crew_token")
-      : localStorage.getItem("soralink_passenger_token"))
+    const token = explicitToken || getSessionToken(isCrewRoute() ? "crew" : "passenger")
+    if (!token) return null
 
     // Use same-origin HTTP polling through the Vite proxy.
     this.socket = io({

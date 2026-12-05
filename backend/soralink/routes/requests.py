@@ -2,7 +2,7 @@ from flask import request
 
 from soralink import database
 from soralink.auth.session import authenticated
-from soralink.realtime import socketio
+from soralink.realtime.events import publish
 from soralink.realtime.notifications import request_created
 from soralink.services import broadcast_service, requests_service
 from .responses import failure, success
@@ -76,6 +76,27 @@ def register(app):
         }
         return success(resp_data, status_code)
 
+    @app.post("/api/requests/<request_id>/cancel")
+    @authenticated("passenger")
+    def cancel_request(session, request_id):
+        try:
+            item = requests_service.cancel_request(session, request_id)
+        except requests_service.RequestNotFoundError as exc:
+            return failure(str(exc), 404, "NOT_FOUND")
+        except requests_service.InvalidTransitionError as exc:
+            return failure(str(exc), 409, "INVALID_TRANSITION")
+
+        if item.pop("was_updated"):
+            payload = {
+                "request_id": item["id"],
+                "seat_label": item["seat_label"],
+                "status": item["status"],
+                "updated_at": item["updated_at_ms"],
+            }
+            publish("request_updated", payload, to="crew:dashboard")
+            publish("request_updated", payload, to=f"passenger:seat:{item['seat_label']}")
+        return success({"request": item})
+
     @app.get("/api/crew/requests")
     @authenticated("crew")
     def crew_requests(session):
@@ -94,15 +115,10 @@ def register(app):
         body = request.get_json(silent=True) or {}
         response_id = body.get("response_id") if isinstance(body, dict) else None
 
-        response_data = None
-        if response_id is not None:
-            if isinstance(response_id, str):
-                response_data = requests_service.load_crew_responses().get(response_id)
-            if response_data is None:
-                return failure("Unknown crew reply", 400, "INVALID_RESPONSE")
-
         try:
             item = requests_service.acknowledge_request(session, request_id, response_id)
+        except requests_service.InvalidCrewReplyError as exc:
+            return failure(str(exc), 400, "INVALID_RESPONSE")
         except requests_service.RequestNotFoundError as exc:
             return failure(str(exc), 404, "NOT_FOUND")
         except requests_service.InvalidTransitionError as exc:
@@ -122,10 +138,11 @@ def register(app):
                 "status": "ACKNOWLEDGED",
                 "updated_at": item["updated_at_ms"],
             }
-            socketio.emit("request_updated", payload, to="crew:dashboard")
-            socketio.emit("request_updated", payload, to=target_passenger_room)
+            publish("request_updated", payload, to="crew:dashboard")
+            publish("request_updated", payload, to=target_passenger_room)
         if item["reply_updated"]:
-            socketio.emit(
+            response_data = requests_service.load_crew_responses()[response_id]
+            publish(
                 "crew_reply",
                 {
                     "request_id": item["id"],
@@ -152,7 +169,7 @@ def register(app):
 
         was_updated = item.get("was_updated", True)
         if was_updated:
-            socketio.emit(
+            publish(
                 "request_updated",
                 {
                     "request_id": item["id"],
@@ -167,7 +184,7 @@ def register(app):
                 if item.get("seat_label")
                 else f"passenger:{item['session_id']}"
             )
-            socketio.emit(
+            publish(
                 "request_updated",
                 {
                     "request_id": item["id"],
@@ -195,7 +212,7 @@ def register(app):
         except (ValueError, PermissionError) as exc:
             return failure(str(exc), 400, "INVALID_FOLLOW_UP")
 
-        socketio.emit("follow_up_requested", {
+        publish("follow_up_requested", {
             "request_id": request_id,
             "session_id": session["id"],
         }, to="crew:dashboard")

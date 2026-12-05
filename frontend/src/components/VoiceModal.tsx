@@ -265,18 +265,18 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#202124]/65 backdrop-blur-xs animate-in fade-in duration-200">
       <div className="absolute inset-0" onClick={() => { if (!confirmingRef.current) onClose() }} />
 
-      <div className="relative w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-[#202124]/10 overflow-hidden z-10 animate-in slide-in-from-bottom-6 sm:zoom-in-95 duration-200 max-h-[92dvh] flex flex-col">
+      <div className="relative w-full sm:max-w-lg bg-surface rounded-t-3xl sm:rounded-2xl shadow-2xl border border-line/10 overflow-hidden z-10 animate-in slide-in-from-bottom-6 sm:zoom-in-95 duration-200 max-h-[92dvh] flex flex-col">
         {/* Header */}
-        <div className="px-5 py-3.5 border-b border-[#202124]/[0.08] flex items-center justify-between gap-2 bg-[#FAF8F3]">
+        <div className="px-5 py-3.5 border-b border-line/[0.08] flex items-center justify-between gap-2 bg-page">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-full bg-[#C8102E] text-white flex items-center justify-center shrink-0">
               <Sparkles className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="font-bold text-[#202124] text-base leading-tight">
+              <h3 className="font-bold text-ink text-base leading-tight">
                 {t.voice.title}
               </h3>
-              <p className="text-[11px] text-[#5F6368]">{headerSubtext}</p>
+              <p className="text-[11px] text-muted">{headerSubtext}</p>
             </div>
           </div>
           <button
@@ -286,7 +286,7 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
             }}
             disabled={isSubmitting}
             aria-label={t.actions.close}
-            className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-full text-[#5F6368] hover:text-[#202124] hover:bg-[#EDE8DE]/60 transition-colors cursor-pointer"
+            className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-full text-muted hover:text-ink hover:bg-hover/60 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -294,7 +294,7 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
 
         <div className="p-5 overflow-y-auto space-y-4">
           {/* Microphone tap bar */}
-          <div className="flex items-center justify-between p-3 rounded-2xl bg-[#FAF8F3] border border-[#202124]/[0.06]">
+          <div className="flex items-center justify-between p-3 rounded-2xl bg-page border border-line/[0.06]">
             <div className="flex items-center gap-3">
               <button
                 type="button"
@@ -305,7 +305,7 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
                     ? "bg-[#C8102E] animate-pulse"
                     : isProcessing
                       ? "bg-amber-600"
-                      : "bg-[#202124] hover:bg-black"
+                      : "bg-control hover:bg-control-hover"
                 }`}
                 aria-label={isListening ? "Stop listening" : "Tap to speak"}
               >
@@ -316,14 +316,14 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
                 )}
               </button>
               <div className="text-xs">
-                <span className="font-bold text-[#202124] block">
+                <span className="font-bold text-ink block">
                   {isProcessing
                     ? "Transcribing with local Whisper AI..."
                     : isListening
                       ? t.voice.listening
                       : t.voice.tapToSpeak}
                 </span>
-                <span className="text-[#5F6368] text-[11px]">
+                <span className="text-muted text-[11px]">
                   Local Whisper + SetFit AI Pipeline
                 </span>
               </div>
@@ -334,10 +334,10 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
               <span
                 className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${
                   outcome === "SUGGESTED"
-                    ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                    ? "bg-cabin-emerald-50 text-cabin-emerald-800 border-cabin-emerald-200"
                     : outcome === "REQUIRES_CHOICE"
-                      ? "bg-amber-50 text-amber-800 border-amber-200"
-                      : "bg-red-50 text-red-800 border-red-200"
+                      ? "bg-cabin-amber-50 text-cabin-amber-800 border-cabin-amber-200"
+                      : "bg-cabin-red-50 text-cabin-red-800 border-cabin-red-200"
                 }`}
               >
                 {outcome === "SUGGESTED"
@@ -348,13 +348,13 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
           </div>
 
           {!canRecord && (
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+            <div className="p-3 rounded-xl bg-cabin-amber-50 border border-cabin-amber-200 text-cabin-amber-900 text-xs">
               Microphone recording is unavailable. Use trusted HTTPS or choose a typed request.
             </div>
           )}
 
           {errorText && (
-            <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-center gap-2">
+            <div className="p-2.5 rounded-xl bg-cabin-red-50 border border-cabin-red-200 text-cabin-red-800 text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{errorText}</span>
             </div>
@@ -363,10 +363,10 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
           {/* Transcript Field (Editable per Section 13.1 Screen C) */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold uppercase tracking-wider text-[#5F6368]">
+              <label className="text-xs font-semibold uppercase tracking-wider text-muted">
                 {t.voice.transcriptLabel}
               </label>
-              <span className="text-[10px] text-[#80868B]">Editable</span>
+              <span className="text-[10px] text-subtle">Editable</span>
             </div>
             <textarea
               value={transcript}
@@ -380,13 +380,13 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
               maxLength={2000}
               placeholder={t.voice.transcriptPlaceholder}
               rows={2}
-              className="w-full p-3 rounded-xl border border-[#202124]/15 bg-white text-sm text-[#202124] focus:outline-hidden focus:ring-2 focus:ring-[#C8102E]/40 leading-relaxed resize-none placeholder:text-[#80868B]"
+              className="w-full p-3 rounded-xl border border-line/15 bg-surface text-sm text-ink focus:outline-hidden focus:ring-2 focus:ring-[#C8102E]/40 leading-relaxed resize-none placeholder:text-subtle"
             />
           </div>
 
           {/* Empty Prompt when no transcript yet */}
           {!transcript.trim() && (
-            <div className="p-6 text-center rounded-2xl bg-[#FAF8F3] border border-dashed border-[#202124]/10 text-xs text-[#5F6368] space-y-2">
+            <div className="p-6 text-center rounded-2xl bg-page border border-dashed border-line/10 text-xs text-muted space-y-2">
               <p>{t.voice.emptyPrompt}</p>
               {onSwitchToTyped && (
                 <button
@@ -396,7 +396,7 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
                     onClose()
                     onSwitchToTyped()
                   }}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#C8102E] hover:underline cursor-pointer"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent hover:underline cursor-pointer"
                 >
                   <Edit3 className="w-3.5 h-3.5" />
                   <span>{t.typedButton}</span>
@@ -407,9 +407,9 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
 
           {/* Low Confidence / Unmatched Voice Banner */}
           {!suggestedCategory && transcript.trim() && (
-            <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 space-y-1">
+            <div className="p-3.5 rounded-2xl bg-cabin-amber-50 border border-cabin-amber-200 text-cabin-amber-900 space-y-1">
               <div className="flex items-center gap-2 font-bold text-xs">
-                <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+                <AlertCircle className="w-4 h-4 text-cabin-amber-700 shrink-0" />
                 <span>
                   {currentLanguage === "hi"
                     ? "अनुरोध का सीधा मिलान नहीं हो सका — कृपया नीचे दिए गए विकल्पों में से चुनें:"
@@ -422,13 +422,13 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
           )}
 
           {requiresManualChoice && transcript.trim() && (
-            <label className="block text-xs font-semibold text-[#202124]">
+            <label className="block text-xs font-semibold text-ink">
               Choose a request for the edited transcript
               <select
                 value={suggestedCategory ?? ""}
                 onChange={(event) => handleSelectAlternative(event.target.value as RequestCategory)}
                 disabled={busy}
-                className="mt-1 w-full rounded-xl border border-[#202124]/15 p-2.5"
+                className="mt-1 w-full rounded-xl border border-line/15 p-2.5"
               >
                 <option value="" disabled>Select a request</option>
                 {ALL_CANONICAL_INTENTS.map((category) => (
@@ -443,42 +443,42 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
           {/* Suggested Intent Card (Only shown when an intent was detected) */}
           {suggestedCategory && (
             <div className="space-y-2">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[#5F6368] block">
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted block">
                 {t.voice.suggestedIntent}
               </span>
 
-              <div className="p-4 rounded-2xl bg-[#FAF8F3] border border-[#202124]/10 shadow-2xs space-y-3">
+              <div className="p-4 rounded-2xl bg-page border border-line/10 shadow-2xs space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <div className="w-11 h-11 rounded-xl bg-white border border-[#202124]/10 flex items-center justify-center text-[#C8102E] shrink-0">
+                    <div className="w-11 h-11 rounded-xl bg-surface border border-line/10 flex items-center justify-center text-accent shrink-0">
                       <CategoryIcon category={suggestedCategory} size={22} />
                     </div>
                     <div>
                       <div className="flex items-center gap-2">
-                        <h4 className="font-bold text-sm sm:text-base text-[#202124]">
+                        <h4 className="font-bold text-sm sm:text-base text-ink">
                           {getIntentDisplay(suggestedCategory, currentLanguage).label}
                         </h4>
                         {isUrgent ? (
-                          <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-900 border border-red-300 text-[10px] font-bold">
+                          <span className="px-2 py-0.5 rounded-full bg-cabin-red-100 text-cabin-red-900 border border-cabin-red-300 text-[10px] font-bold">
                             {t.priorities.URGENT}
                           </span>
                         ) : (
-                          <span className="px-2 py-0.5 rounded-full bg-stone-100 text-[#5F6368] border border-stone-200 text-[10px] font-semibold">
+                          <span className="px-2 py-0.5 rounded-full bg-cabin-stone-100 text-muted border border-cabin-stone-200 text-[10px] font-semibold">
                             {t.priorities.ROUTINE}
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-[#5F6368] mt-0.5">
+                      <p className="text-xs text-muted mt-0.5">
                         {getIntentDisplay(suggestedCategory, currentLanguage).description}
                       </p>
                     </div>
                   </div>
 
                   {confidenceScore > 0 && <div className="text-right shrink-0">
-                    <span className="text-[10px] text-[#80868B] block uppercase tracking-wider">
+                    <span className="text-[10px] text-subtle block uppercase tracking-wider">
                       {t.voice.confidence}
                     </span>
-                    <span className="font-mono text-xs font-bold text-emerald-700">
+                    <span className="font-mono text-xs font-bold text-cabin-emerald-700">
                       {Math.round(confidenceScore * 100)}%
                     </span>
                   </div>}
@@ -486,8 +486,8 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
 
                 {/* Attributes (e.g. Temperature for water) */}
                 {suggestedCategory === "water_request" && (
-                  <div className="pt-2 border-t border-[#202124]/[0.06] flex items-center justify-between gap-2 flex-wrap">
-                    <span className="text-xs font-semibold text-[#5F6368]">
+                  <div className="pt-2 border-t border-line/[0.06] flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs font-semibold text-muted">
                       {t.voice.attributes}:
                     </span>
                     <div className="flex items-center gap-1.5">
@@ -506,7 +506,7 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
                           className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                             temperature === opt.id
                               ? "bg-[#C8102E] text-white"
-                              : "bg-white border border-[#202124]/10 text-[#5F6368] hover:bg-stone-100"
+                              : "bg-surface border border-line/10 text-muted hover:bg-cabin-stone-100"
                           }`}
                         >
                           {opt.label}
@@ -522,7 +522,7 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
           {/* Up to Two Candidate Alternative Intents (Section 13.1 Screen C) */}
           {!requiresManualChoice && (alternativeIntents.length > 0 || previewId) && (
             <div className="space-y-1.5">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[#5F6368] block">
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted block">
                 {t.voice.alternatives}
               </span>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -532,16 +532,16 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
                     type="button"
                     disabled={busy}
                     onClick={() => handleSelectAlternative(alt)}
-                    className="p-2.5 rounded-xl border border-[#202124]/10 hover:border-[#202124]/20 hover:bg-[#FAF8F3] text-left transition-all flex items-center gap-2.5 cursor-pointer"
+                    className="p-2.5 rounded-xl border border-line/10 hover:border-line/20 hover:bg-page text-left transition-all flex items-center gap-2.5 cursor-pointer"
                   >
-                    <div className="w-7 h-7 rounded-lg bg-stone-100 flex items-center justify-center text-[#202124] shrink-0">
+                    <div className="w-7 h-7 rounded-lg bg-cabin-stone-100 flex items-center justify-center text-ink shrink-0">
                       <CategoryIcon category={alt} size={15} />
                     </div>
                     <div className="min-w-0">
-                      <span className="text-xs font-bold text-[#202124] block truncate">
+                      <span className="text-xs font-bold text-ink block truncate">
                         {getIntentDisplay(alt, currentLanguage).label}
                       </span>
-                      <span className="text-[10px] text-[#80868B] block truncate">
+                      <span className="text-[10px] text-subtle block truncate">
                         {switchIntentNotice}
                       </span>
                     </div>
@@ -551,10 +551,10 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
                   type="button"
                   disabled={busy}
                   onClick={handleNoneOfThese}
-                  className="p-2.5 rounded-xl border border-dashed border-[#202124]/20 hover:bg-[#FAF8F3] text-left transition-all flex items-center gap-2 cursor-pointer col-span-full"
+                  className="p-2.5 rounded-xl border border-dashed border-line/20 hover:bg-page text-left transition-all flex items-center gap-2 cursor-pointer col-span-full"
                 >
-                  <XCircle className="w-4 h-4 text-[#80868B] shrink-0" />
-                  <span className="text-xs font-semibold text-[#5F6368]">
+                  <XCircle className="w-4 h-4 text-subtle shrink-0" />
+                  <span className="text-xs font-semibold text-muted">
                     {currentLanguage === "ja"
                       ? "該当なし（手動で選択）"
                       : currentLanguage === "zh"
@@ -581,7 +581,7 @@ export const VoiceModal: React.FC<VoiceModalProps> = ({
                 onClose()
               }}
               disabled={isSubmitting}
-              className="w-1/3 min-h-12 px-4 rounded-xl border border-[#202124]/15 font-semibold text-xs text-[#202124] hover:bg-stone-50 transition-colors cursor-pointer"
+              className="w-1/3 min-h-12 px-4 rounded-xl border border-line/15 font-semibold text-xs text-ink hover:bg-cabin-stone-50 transition-colors cursor-pointer"
             >
               {t.actions.cancel}
             </button>

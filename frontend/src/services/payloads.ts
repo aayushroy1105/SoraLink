@@ -2,6 +2,10 @@ import type { PassengerRequest, PABroadcast, RequestCategory } from "../types"
 import { APPROVED_PA_CARDS } from "../data/canonicalData"
 import { generateMultilingualAnnouncement } from "../utils/paTranslation"
 
+export function newestRequestFirst(a: PassengerRequest, b: PassengerRequest) {
+  return b.created_at_ms - a.created_at_ms || b.id.localeCompare(a.id)
+}
+
 export function mapBackendRequest(item: any): PassengerRequest {
   const intent_id = item.intent_id || "water_request"
   const cat = (intent_id as RequestCategory)
@@ -21,6 +25,11 @@ export function mapBackendRequest(item: any): PassengerRequest {
     crew_reply_text_en: item.crew_reply_text_en,
     crew_reply_text_ja: item.crew_reply_text_ja,
   }
+}
+
+export function mergeRequestSnapshot(previous: PassengerRequest[], incoming: PassengerRequest[]) {
+  const cancelled = new Map(previous.filter((item) => item.status === "CANCELLED").map((item) => [item.id, item]))
+  return incoming.map((item) => cancelled.get(item.id) ?? item)
 }
 
 export function mapBackendBroadcast(item: any): PABroadcast {

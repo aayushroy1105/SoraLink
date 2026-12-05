@@ -5,7 +5,6 @@ import {
   Language,
   AppScreen,
   PABroadcast,
-  CrewResponse,
 } from "./types"
 import { translations } from "./utils/translations"
 import { INTENT_CATALOG, getIntentDisplay } from "./data/canonicalData"
@@ -15,15 +14,13 @@ import { CrewLogin } from "./pages/CrewLogin"
 import { CrewDashboard } from "./pages/CrewDashboard"
 import { WifiOff } from "lucide-react"
 import { playCabinChime, playSoftTap } from "./utils/audio"
-import { api } from "./services/api"
+import { api, clearBrowserSession } from "./services/api"
 import { socketService } from "./services/socket"
 import { generateMultilingualAnnouncement } from "./utils/paTranslation"
-import { mapBackendBroadcast, mapBackendRequest } from "./services/payloads"
+import { mapBackendBroadcast, mapBackendRequest, mergeRequestSnapshot } from "./services/payloads"
 import { isCrewRoute } from "./utils/routes"
 import { useLiveSession } from "./hooks/useLiveSession"
 import { PassengerHome } from "./pages/PassengerHome"
-
-const INITIAL_REQUESTS: PassengerRequest[] = []
 
 export default function App() {
   // Language state with localStorage persistence for EN, JA, ZH, HI, TA, MR
@@ -44,23 +41,8 @@ export default function App() {
   }, [currentLanguage])
 
   // Authentication & session state
-  const [passengerSeat, setPassengerSeat] = useState<string>(() => {
-    try {
-      return localStorage.getItem("soralink_passenger_seat") || ""
-    } catch {
-      return ""
-    }
-  })
-
-  const [isCrewAuthenticated, setIsCrewAuthenticated] = useState<boolean>(
-    () => {
-      try {
-        return sessionStorage.getItem("soralink_crew_auth") === "true"
-      } catch {
-        return false
-      }
-    },
-  )
+  const [passengerSeat, setPassengerSeat] = useState("")
+  const [crewRoute, setCrewRoute] = useState(isCrewRoute)
 
   // Truthful connectivity tracking
   const [isOnline, setIsOnline] = useState<boolean>(() => {
@@ -81,53 +63,29 @@ export default function App() {
   }, [])
 
   // App screen state determined strictly by dedicated URL route and auth
-  const [currentScreen, setCurrentScreen] = useState<AppScreen>(() => {
-    if (isCrewRoute()) {
-      try {
-        if (sessionStorage.getItem("soralink_crew_auth") === "true") {
-          return "crew-dashboard"
-        }
-      } catch {}
-      return "crew-login"
-    }
-    const savedSeat = (() => {
-      try {
-        return localStorage.getItem("soralink_passenger_seat")
-      } catch {
-        return null
-      }
-    })()
-    return savedSeat ? "passenger-home" : "passenger-login"
-  })
+  const [currentScreen, setCurrentScreen] = useState<AppScreen>(
+    () => isCrewRoute() ? "crew-login" : "passenger-login",
+  )
 
-  // Listen to hash, popstate, and pushstate changes for dedicated crew routing
   useEffect(() => {
     const handleLocationChange = () => {
-      if (isCrewRoute()) {
-        try {
-          const isAuth = sessionStorage.getItem("soralink_crew_auth") === "true"
-          setCurrentScreen(isAuth ? "crew-dashboard" : "crew-login")
-        } catch {
-          setCurrentScreen("crew-login")
-        }
-      } else {
-        try {
-          const savedSeat = localStorage.getItem("soralink_passenger_seat")
-          setCurrentScreen(savedSeat ? "passenger-home" : "passenger-login")
-        } catch {
-          setCurrentScreen("passenger-login")
-        }
-      }
+      const nextCrewRoute = isCrewRoute()
+      if (nextCrewRoute === crewRoute) return
+      socketService.disconnect()
+      setRequests([])
+      setActiveBroadcast(null)
+      setPassengerSeat("")
+      setRequestError("")
+      setCurrentScreen(nextCrewRoute ? "crew-login" : "passenger-login")
+      setCrewRoute(nextCrewRoute)
     }
-
     window.addEventListener("hashchange", handleLocationChange)
     window.addEventListener("popstate", handleLocationChange)
-
     return () => {
       window.removeEventListener("hashchange", handleLocationChange)
       window.removeEventListener("popstate", handleLocationChange)
     }
-  }, [isCrewAuthenticated, passengerSeat])
+  }, [crewRoute])
 
   // Accessibility / staff keyboard shortcut (Alt+C or Ctrl+Shift+C) to switch route
   useEffect(() => {
@@ -160,108 +118,96 @@ export default function App() {
     }
   }, [])
 
-  // Requests state adhering strictly to canonical RequestStatus (PENDING, ACKNOWLEDGED, COMPLETED, CANCELLED)
-  const [requests, setRequests] = useState<PassengerRequest[]>(() => {
-    try {
-      const saved = localStorage.getItem("soralink_canonical_requests")
-      if (saved) {
-        return JSON.parse(saved) as PassengerRequest[]
-      }
-    } catch (e) {
-      // fallback
-    }
-    return INITIAL_REQUESTS
-  })
+  const [requests, setRequests] = useState<PassengerRequest[]>([])
+  const [activeBroadcast, setActiveBroadcast] = useState<PABroadcast | null>(null)
+  const [requestError, setRequestError] = useState("")
 
-  // Active PA announcement broadcast state
-  const [activeBroadcast, setActiveBroadcast] = useState<PABroadcast | null>(
-    () => {
-      try {
-        const saved = localStorage.getItem("soralink_active_broadcast")
-        if (saved) {
-          const parsed = JSON.parse(saved) as PABroadcast
-          if (
-            parsed.expires_at_ms > Date.now() &&
-            parsed.active_status === "ACTIVE"
-          ) {
-            return parsed
-          }
-        }
-      } catch {
-        // fallback
-      }
-      return null
-    },
-  )
+  useEffect(() => {
+    localStorage.removeItem("soralink_canonical_requests")
+    localStorage.removeItem("soralink_active_broadcast")
+    localStorage.removeItem("soralink_passenger_seat")
+    sessionStorage.removeItem("soralink_crew_auth")
+  }, [])
 
   useLiveSession({
+    crewRoute,
     setPassengerSeat,
     setCurrentScreen,
-    setIsCrewAuthenticated,
     setRequests,
     setActiveBroadcast,
   })
 
-  // Sync requests to storage for offline resiliency
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        "soralink_canonical_requests",
-        JSON.stringify(requests),
-      )
-    } catch (e) {
-      console.warn("Storage sync failed", e)
-    }
-  }, [requests])
+  const clearSessionView = useCallback((role: "passenger" | "crew") => {
+    socketService.disconnect()
+    setPassengerSeat("")
+    setRequests([])
+    setActiveBroadcast(null)
+    setCurrentScreen(role === "crew" ? "crew-login" : "passenger-login")
+  }, [])
 
-  // Sync active PA broadcast to storage
   useEffect(() => {
-    try {
-      if (activeBroadcast && activeBroadcast.active_status === "ACTIVE" && activeBroadcast.expires_at_ms > Date.now()) {
-        localStorage.setItem(
-          "soralink_active_broadcast",
-          JSON.stringify(activeBroadcast),
-        )
-      } else {
-        localStorage.removeItem("soralink_active_broadcast")
+    const handleStorage = (event: StorageEvent) => {
+      if (!crewRoute && event.key === "soralink_passenger_token" && event.oldValue !== event.newValue) {
+        clearSessionView("passenger")
       }
-    } catch (e) {
-      console.warn("Storage sync failed", e)
     }
-  }, [activeBroadcast])
+    window.addEventListener("storage", handleStorage)
+    return () => window.removeEventListener("storage", handleStorage)
+  }, [crewRoute, clearSessionView])
+
+  const handleLogout = async (role: "passenger" | "crew") => {
+    setRequestError("")
+    clearSessionView(role)
+    try {
+      await api.logout(role)
+    } catch {
+      setRequestError("Signed out in this browser. The cabin server could not confirm session revocation.")
+    }
+  }
 
   // Heartbeat polling for crew queue (Master Implementation Plan Section 11.4)
   useEffect(() => {
     if (currentScreen !== "crew-dashboard") return
 
+    let active = true
     const fetchQueue = () => {
       api.getCrewRequests(true)
         .then((res) => {
-          if (res.requests) {
-            setRequests(res.requests.map(mapBackendRequest))
+          if (active && res.requests) {
+            setRequests((previous) => mergeRequestSnapshot(previous, res.requests.map(mapBackendRequest)))
           }
         })
-        .catch(() => {})
+        .catch((error) => {
+          if (active && error.status === 401) {
+            clearBrowserSession("crew")
+            clearSessionView("crew")
+          }
+        })
     }
 
     fetchQueue()
     const timer = setInterval(fetchQueue, 2500)
-    return () => clearInterval(timer)
-  }, [currentScreen])
+    return () => {
+      active = false
+      clearInterval(timer)
+    }
+  }, [currentScreen, clearSessionView])
 
   // Heartbeat polling for passenger requests to ensure zero state divergence after login/reconnect
   useEffect(() => {
     if (currentScreen !== "passenger-home") return
 
+    let active = true
     const fetchPassengerQueue = () => {
       api.getPassengerState()
         .then((state) => {
+          if (!active) return
           if (state.requests) {
             setRequests((prev) => {
               const serverMapped = state.requests.map(mapBackendRequest)
               const serverIds = new Set(serverMapped.map((r: any) => r.id))
               const optimistic = prev.filter((r) => r.id.startsWith("req_") && !serverIds.has(r.id))
-              return [...optimistic, ...serverMapped]
+              return [...optimistic, ...mergeRequestSnapshot(prev, serverMapped)]
             })
           }
           if (state.active_broadcasts && state.active_broadcasts.length > 0) {
@@ -270,44 +216,21 @@ export default function App() {
             setActiveBroadcast(null)
           }
         })
-        .catch(() => {})
+        .catch((error) => {
+          if (active && error.status === 401) {
+            clearBrowserSession("passenger")
+            clearSessionView("passenger")
+          }
+        })
     }
 
     fetchPassengerQueue()
     const timer = setInterval(fetchPassengerQueue, 2500)
-    return () => clearInterval(timer)
-  }, [currentScreen, passengerSeat])
-
-  // Sync passenger seat
-  useEffect(() => {
-    try {
-      if (passengerSeat) {
-        localStorage.setItem("soralink_passenger_seat", passengerSeat)
-      } else {
-        localStorage.removeItem("soralink_passenger_seat")
-      }
-    } catch {
-      // fallback
+    return () => {
+      active = false
+      clearInterval(timer)
     }
-  }, [passengerSeat])
-
-  // Sync active PA broadcast
-  useEffect(() => {
-    try {
-      if (activeBroadcast) {
-        localStorage.setItem(
-          "soralink_active_broadcast",
-          JSON.stringify(activeBroadcast),
-        )
-      } else {
-        localStorage.removeItem("soralink_active_broadcast")
-      }
-    } catch {
-      // fallback
-    }
-  }, [activeBroadcast])
-
-  const [requestError, setRequestError] = useState("")
+  }, [currentScreen, passengerSeat, clearSessionView])
 
   // Passenger Request Creation: strictly sets PENDING status and sends to backend
   const handleCreateRequest = async (data: {
@@ -343,16 +266,12 @@ export default function App() {
 
     const submit = async () => {
       const res = await api.createRequest(data.category, tempId, data.attributes, data.notes)
-      if (res.id && res.id !== tempId) {
-        setRequests((prev) => {
-          if (prev.some((r) => r.id === res.id)) {
-            return prev
-              .filter((r) => r.id !== tempId)
-              .map((r) => (r.id === res.id ? { ...r, notes: res.notes ?? "" } : r))
-          }
-          return prev.map((r) => (r.id === tempId ? { ...r, id: res.id, notes: res.notes ?? "" } : r))
-        })
-      }
+      const saved = mapBackendRequest(res.request)
+      setRequests((prev) => [
+        prev.find((item) => item.id === saved.id && item.status === "CANCELLED")
+          ?? { ...saved, attributes: data.attributes ?? saved.attributes },
+        ...prev.filter((item) => item.id !== tempId && item.id !== saved.id),
+      ])
     }
 
     try {
@@ -363,15 +282,10 @@ export default function App() {
     }
   }
 
-  // Section 7.5: Passenger can cancel only when PENDING
-  const handleCancelRequest = (id: string) => {
-    setRequests((prev) =>
-      prev.map((r) =>
-        r.id === id && r.status === "PENDING"
-          ? { ...r, status: "CANCELLED" as const, updated_at_ms: Date.now() }
-          : r,
-      ),
-    )
+  const handleCancelRequest = async (id: string) => {
+    const { request } = await api.cancelRequest(id)
+    const cancelled = mapBackendRequest(request)
+    setRequests((previous) => previous.map((item) => item.id === id ? cancelled : item))
   }
 
   const updateCrewRequest = async (operation: Promise<{ request: unknown }>) => {
@@ -387,8 +301,8 @@ export default function App() {
 
   const handleAcknowledgeRequest = (id: string) => updateCrewRequest(api.acknowledgeRequest(id))
   const handleCompleteRequest = (id: string) => updateCrewRequest(api.completeRequest(id))
-  const handleSendReplyToRequest = (id: string, reply: CrewResponse) =>
-    updateCrewRequest(api.acknowledgeRequest(id, reply.reply_id))
+  const handleSendReplyToRequest = (id: string, replyId: string) =>
+    updateCrewRequest(api.acknowledgeRequest(id, replyId))
 
   const startBroadcast = async (operation: Promise<{ broadcast: unknown }>) => {
     setRequestError("")
@@ -427,7 +341,7 @@ export default function App() {
   const t = translations[currentLanguage]
 
   return (
-    <div className="min-h-dvh w-full overflow-x-clip bg-[#FAF8F3] flex flex-col relative text-[#202124]">
+    <div className="min-h-dvh w-full overflow-x-clip bg-page flex flex-col relative text-ink">
       {/* 
         Header with SoraLink branding, 6-language switcher, and sound toggle.
         The passenger and crew experiences are completely separated per Section 5.
@@ -437,66 +351,33 @@ export default function App() {
         onLanguageChange={setCurrentLanguage}
         seatLabel={passengerSeat}
         currentScreen={currentScreen}
-        onLogoutCrew={() => {
-          setIsCrewAuthenticated(false)
-          setRequestError("")
-          socketService.disconnect()
-          api.logout("crew").catch(() => {})
-          try {
-            sessionStorage.removeItem("soralink_crew_auth")
-            sessionStorage.removeItem("soralink_crew_token")
-          } catch {}
-          setCurrentScreen("crew-login")
-          if (
-            !window.location.hash.includes("crew") &&
-            !window.location.pathname.includes("/crew")
-          ) {
-            window.location.hash = "crew"
-          }
-        }}
-        onLogoutPassenger={() => {
-          setPassengerSeat("")
-          setRequestError("")
-          setRequests([])
-          socketService.disconnect()
-          api.logout("passenger").catch(() => {})
-          try {
-            localStorage.removeItem("soralink_passenger_seat")
-            localStorage.removeItem("soralink_passenger_token")
-            localStorage.removeItem("soralink_canonical_requests")
-          } catch {}
-          setCurrentScreen("passenger-login")
-        }}
+        onLogoutCrew={() => void handleLogout("crew")}
+        onLogoutPassenger={() => void handleLogout("passenger")}
       />
 
       {/* Truthful Offline Banner (Displayed only when device is actually offline) */}
       {!isOnline && (
         <div
           role="status"
-          className="w-full bg-[#202124] text-white px-4 py-2 text-xs flex items-center justify-center gap-2 border-b border-[#C8102E]"
+          className="w-full bg-control text-white px-4 py-2 text-xs flex items-center justify-center gap-2 border-b border-[#C8102E]"
         >
-          <WifiOff className="w-3.5 h-3.5 text-[#C8102E] shrink-0" />
+          <WifiOff className="w-3.5 h-3.5 text-accent shrink-0" />
           <span className="font-medium">{t.offlineNotice}</span>
         </div>
       )}
 
       {/* Screen Routing */}
       {requestError && (
-        <p role="alert" className="px-4 py-2 text-sm text-red-800">{requestError}</p>
+        <p role="alert" className="px-4 py-2 text-sm text-cabin-red-800">{requestError}</p>
       )}
 
       {currentScreen === "passenger-login" ? (
         <PassengerLogin
           currentLanguage={currentLanguage}
           onLoginSuccess={(seat) => {
+            setRequestError("")
             setPassengerSeat(seat)
-            const token = localStorage.getItem("soralink_passenger_token") || undefined
-            socketService.reconnect(token)
-            api.getPassengerState()
-              .then((state) => {
-                if (state.requests) setRequests(state.requests.map(mapBackendRequest))
-              })
-              .catch(() => {})
+            socketService.reconnect()
             setCurrentScreen("passenger-home")
           }}
         />
@@ -504,17 +385,8 @@ export default function App() {
         <CrewLogin
           currentLanguage={currentLanguage}
           onLoginSuccess={() => {
-            setIsCrewAuthenticated(true)
-            const token = sessionStorage.getItem("soralink_crew_token") || undefined
-            socketService.reconnect(token)
-            api.getCrewRequests(true)
-              .then((res) => {
-                if (res.requests) setRequests(res.requests.map(mapBackendRequest))
-              })
-              .catch(() => {})
-            try {
-              sessionStorage.setItem("soralink_crew_auth", "true")
-            } catch {}
+            setRequestError("")
+            socketService.reconnect()
             setCurrentScreen("crew-dashboard")
           }}
         />
@@ -529,13 +401,7 @@ export default function App() {
           onStartBroadcast={handleStartBroadcast}
           onStartCustomBroadcast={handleStartCustomBroadcast}
           onEndBroadcast={handleEndBroadcast}
-          onLogout={() => {
-            setIsCrewAuthenticated(false)
-            try {
-              sessionStorage.removeItem("soralink_crew_auth")
-            } catch {}
-            setCurrentScreen("crew-login")
-          }}
+          onLogout={() => void handleLogout("crew")}
         />
       ) : (
         <PassengerHome

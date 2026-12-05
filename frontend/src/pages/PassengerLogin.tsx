@@ -1,3 +1,4 @@
+import { cabinSeats } from "../data/cabin"
 import React, { useState } from "react"
 import { Language } from "../types"
 import { translations } from "../utils/translations"
@@ -30,7 +31,7 @@ export const PassengerLogin: React.FC<PassengerLoginProps> = ({
     const seatTrimmed = seatInput.trim().toUpperCase()
     const inviteTrimmed = inviteInput.trim()
 
-    if (!seatTrimmed || !/^[0-9]{1,2}[A-K]$/i.test(seatTrimmed)) {
+    if (!cabinSeats.has(seatTrimmed)) {
       setSeatError(t.passengerLogin.seatError)
       valid = false
     } else {
@@ -63,22 +64,22 @@ export const PassengerLogin: React.FC<PassengerLoginProps> = ({
 
   return (
     <div className="w-full max-w-md mx-auto px-4 py-8 sm:py-12 flex flex-col justify-center min-h-[calc(100dvh-5rem)]">
-      <div className="bg-white rounded-3xl border border-[#202124]/[0.08] shadow-lg p-6 sm:p-8 space-y-6">
+      <div className="bg-surface rounded-3xl border border-line/[0.08] shadow-lg p-6 sm:p-8 space-y-6">
         <div className="text-center space-y-2">
           <div className="flex justify-center mb-1">
-            <CraneLogo size="md" showWordmark={true} showHanko={true} />
+            <CraneLogo size="md" showWordmark={true} />
           </div>
-          <h1 className="font-['Noto_Serif_JP',serif] text-xl sm:text-2xl font-bold text-[#202124] tracking-tight">
+          <h1 className="font-['Noto_Serif_JP',serif] text-xl sm:text-2xl font-bold text-ink tracking-tight">
             {t.passengerLogin.title}
           </h1>
-          <p className="text-xs sm:text-sm text-[#5F6368] font-normal leading-relaxed">
+          <p className="text-xs sm:text-sm text-muted font-normal leading-relaxed">
             {t.passengerLogin.subtitle}
           </p>
         </div>
 
         <form onSubmit={handleLogin} className="space-y-4">
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-[#5F6368] mb-1.5">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-muted mb-1.5">
               {t.passengerLogin.seatLabel}
             </label>
             <div className="relative">
@@ -92,14 +93,14 @@ export const PassengerLogin: React.FC<PassengerLoginProps> = ({
                 placeholder={t.passengerLogin.seatPlaceholder}
                 disabled={isLoading}
                 maxLength={4}
-                className="w-full px-4 min-h-12 rounded-xl border border-[#202124]/15 bg-[#FAF8F3]/50 text-base font-bold text-[#202124] placeholder:font-normal placeholder:text-[#80868B] focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-[#C8102E]/40 tracking-wider"
+                className="w-full px-4 min-h-12 rounded-xl border border-line/15 bg-page/50 text-base font-bold text-ink placeholder:font-normal placeholder:text-subtle focus:bg-surface focus:outline-hidden focus:ring-2 focus:ring-[#C8102E]/40 tracking-wider"
               />
-              <span className="absolute right-3.5 top-3.5 text-xs text-[#80868B] font-medium pointer-events-none">
+              <span className="absolute right-3.5 top-3.5 text-xs text-subtle font-medium pointer-events-none">
                 SEAT
               </span>
             </div>
             {seatError && (
-              <p className="mt-1 text-xs text-[#C8102E] flex items-center gap-1 font-medium">
+              <p className="mt-1 text-xs text-accent flex items-center gap-1 font-medium">
                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                 <span>{seatError}</span>
               </p>
@@ -107,7 +108,7 @@ export const PassengerLogin: React.FC<PassengerLoginProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-[#5F6368] mb-1.5">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-muted mb-1.5">
               {t.passengerLogin.inviteCode}
             </label>
             <div className="relative">
@@ -121,14 +122,14 @@ export const PassengerLogin: React.FC<PassengerLoginProps> = ({
                 placeholder={t.passengerLogin.invitePlaceholder}
                 disabled={isLoading}
                 maxLength={12}
-                className="w-full px-4 min-h-12 rounded-xl border border-[#202124]/15 bg-[#FAF8F3]/50 text-base font-bold text-[#202124] placeholder:font-normal placeholder:text-[#80868B] focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-[#C8102E]/40 tracking-wider"
+                className="w-full px-4 min-h-12 rounded-xl border border-line/15 bg-page/50 text-base font-bold text-ink placeholder:font-normal placeholder:text-subtle focus:bg-surface focus:outline-hidden focus:ring-2 focus:ring-[#C8102E]/40 tracking-wider"
               />
-              <span className="absolute right-3.5 top-3.5 text-xs text-[#80868B] font-medium pointer-events-none">
+              <span className="absolute right-3.5 top-3.5 text-xs text-subtle font-medium pointer-events-none">
                 CODE
               </span>
             </div>
             {inviteError && (
-              <p className="mt-1 text-xs text-[#C8102E] flex items-center gap-1 font-medium">
+              <p className="mt-1 text-xs text-accent flex items-center gap-1 font-medium">
                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                 <span>{inviteError}</span>
               </p>

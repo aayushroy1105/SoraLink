@@ -1,15 +1,14 @@
 import { useEffect, type Dispatch, type SetStateAction } from "react"
-import { api } from "../services/api"
+import { api, clearBrowserSession, getSessionToken } from "../services/api"
 import { socketService } from "../services/socket"
-import { mapBackendBroadcast, mapBackendRequest } from "../services/payloads"
+import { mapBackendBroadcast, mapBackendRequest, mergeRequestSnapshot } from "../services/payloads"
 import type { AppScreen, PassengerRequest, PABroadcast } from "../types"
 import { playCabinChime } from "../utils/audio"
-import { isCrewRoute } from "../utils/routes"
 
 type LiveSessionState = {
   setPassengerSeat: Dispatch<SetStateAction<string>>
   setCurrentScreen: Dispatch<SetStateAction<AppScreen>>
-  setIsCrewAuthenticated: Dispatch<SetStateAction<boolean>>
+  crewRoute: boolean
   setRequests: Dispatch<SetStateAction<PassengerRequest[]>>
   setActiveBroadcast: Dispatch<SetStateAction<PABroadcast | null>>
 }
@@ -17,70 +16,39 @@ type LiveSessionState = {
 export function useLiveSession({
   setPassengerSeat,
   setCurrentScreen,
-  setIsCrewAuthenticated,
+  crewRoute,
   setRequests,
   setActiveBroadcast,
 }: LiveSessionState) {
   // Socket.IO real-time connection and initial server snapshot recovery
   useEffect(() => {
-    socketService.connect()
-
-    // Query server identity & session
-    api.getMe()
-      .then((me) => {
-        if (me.role === "passenger") {
-          if (me.seat_label) {
+    const role = crewRoute ? "crew" : "passenger"
+    let active = true
+    const restoreSession = () => {
+      if (!getSessionToken(role)) return
+      api.getMe()
+        .then((me) => {
+          if (!active || me.role !== role) return
+          if (me.role === "passenger" && me.seat_label) {
             setPassengerSeat(me.seat_label)
-            try {
-              localStorage.setItem("soralink_passenger_seat", me.seat_label)
-            } catch {}
-          }
-          if (!isCrewRoute()) {
             setCurrentScreen("passenger-home")
-          }
-          // Authoritative passenger request and broadcast recovery
-          api.getPassengerState()
-            .then((state) => {
-              if (state.requests) {
-                setRequests(state.requests.map(mapBackendRequest))
-              }
-              if (state.active_broadcasts && state.active_broadcasts.length > 0) {
-                setActiveBroadcast(mapBackendBroadcast(state.active_broadcasts[0]))
-              } else {
-                setActiveBroadcast(null)
-              }
-            })
-            .catch(() => {})
-        } else if (me.role === "crew") {
-          setIsCrewAuthenticated(true)
-          try {
-            sessionStorage.setItem("soralink_crew_auth", "true")
-          } catch {}
-          if (isCrewRoute()) {
+          } else if (me.role === "crew") {
             setCurrentScreen("crew-dashboard")
           }
-          // Authoritative crew queue recovery
-          api.getCrewRequests(true)
-            .then((res) => {
-              if (res.requests) {
-                setRequests(res.requests.map(mapBackendRequest))
-              }
-            })
-            .catch(() => {})
-          api.getCrewBroadcasts()
-            .then((res) => {
-              if (res.broadcasts && res.broadcasts.length > 0) {
-                setActiveBroadcast(mapBackendBroadcast(res.broadcasts[0]))
-              }
-            })
-            .catch(() => {})
-        }
-      })
-      .catch((error) => {
-        if (error.status !== 401 && error.status !== 403) return
-        if (isCrewRoute()) setIsCrewAuthenticated(false)
-        setCurrentScreen(isCrewRoute() ? "crew-login" : "passenger-login")
-      })
+          socketService.connect()
+        })
+        .catch((error) => {
+          if (!active || (error.status !== 401 && error.status !== 403)) return
+          clearBrowserSession(role)
+          socketService.disconnect()
+          setRequests([])
+          setActiveBroadcast(null)
+          setPassengerSeat("")
+          setCurrentScreen(crewRoute ? "crew-login" : "passenger-login")
+        })
+    }
+    restoreSession()
+    window.addEventListener("online", restoreSession)
 
     // Real-time server broadcast listeners
     const unsubReqCreated = socketService.on("request_created", (data: any) => {
@@ -110,7 +78,7 @@ export function useLiveSession({
         const exists = prev.some((r) => r.id === reqId)
         if (exists) {
           return prev.map((r) =>
-            r.id === reqId
+            r.id === reqId && r.status !== "CANCELLED"
               ? {
                   ...r,
                   status: data.status,
@@ -119,6 +87,7 @@ export function useLiveSession({
               : r
           )
         }
+        if (data.status === "CANCELLED") return prev
         // Match optimistic request by seat
         const optIdx = prev.findIndex(
           (r) =>
@@ -166,21 +135,23 @@ export function useLiveSession({
     })
 
     const unsubResync = socketService.on("state_resync_required", () => {
-      if (isCrewRoute()) {
+      if (crewRoute) {
         api.getCrewRequests(true)
           .then((res) => {
-            if (res.requests) setRequests(res.requests.map(mapBackendRequest))
+            if (!active) return
+            if (res.requests) setRequests((previous) => mergeRequestSnapshot(previous, res.requests.map(mapBackendRequest)))
           })
           .catch(() => {})
         api.getCrewBroadcasts()
-          .then(({ broadcasts }) => setActiveBroadcast(
-            broadcasts[0] ? mapBackendBroadcast(broadcasts[0]) : null
-          ))
+          .then(({ broadcasts }) => {
+            if (active) setActiveBroadcast(broadcasts[0] ? mapBackendBroadcast(broadcasts[0]) : null)
+          })
           .catch(() => {})
       } else {
         api.getPassengerState()
           .then((state) => {
-            if (state.requests) setRequests(state.requests.map(mapBackendRequest))
+            if (!active) return
+            if (state.requests) setRequests((previous) => mergeRequestSnapshot(previous, state.requests.map(mapBackendRequest)))
             if (state.active_broadcasts) {
               setActiveBroadcast(
                 state.active_broadcasts[0]
@@ -194,6 +165,8 @@ export function useLiveSession({
     })
 
     return () => {
+      active = false
+      window.removeEventListener("online", restoreSession)
       unsubReqCreated()
       unsubReqUpdated()
       unsubCrewReply()
@@ -201,5 +174,5 @@ export function useLiveSession({
       unsubPAEnded()
       unsubResync()
     }
-  }, [setPassengerSeat, setCurrentScreen, setIsCrewAuthenticated, setRequests, setActiveBroadcast])
+  }, [setPassengerSeat, setCurrentScreen, crewRoute, setRequests, setActiveBroadcast])
 }

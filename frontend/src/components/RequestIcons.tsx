@@ -7,7 +7,7 @@ interface IconProps {
 }
 
 export const WaterIcon: React.FC<IconProps> = ({
-  className = "w-7 h-7 text-[#202124]",
+  className = "w-7 h-7 text-ink",
   size = 28,
 }) => (
   <svg
@@ -39,7 +39,7 @@ export const WaterIcon: React.FC<IconProps> = ({
 )
 
 export const BlanketIcon: React.FC<IconProps> = ({
-  className = "w-7 h-7 text-[#202124]",
+  className = "w-7 h-7 text-ink",
   size = 28,
 }) => (
   <svg
@@ -76,7 +76,7 @@ export const BlanketIcon: React.FC<IconProps> = ({
 )
 
 export const PillowIcon: React.FC<IconProps> = ({
-  className = "w-7 h-7 text-[#202124]",
+  className = "w-7 h-7 text-ink",
   size = 28,
 }) => (
   <svg
@@ -111,7 +111,7 @@ export const PillowIcon: React.FC<IconProps> = ({
 )
 
 export const AccessibilityIcon: React.FC<IconProps> = ({
-  className = "w-7 h-7 text-[#202124]",
+  className = "w-7 h-7 text-ink",
   size = 28,
 }) => (
   <svg
@@ -177,11 +177,11 @@ export const CategoryIcon: React.FC<{
     case "accessibility_assist":
       return <AccessibilityIcon className={className} size={size} />
     case "medical_help":
-      return <HeartPulse className={`${className} text-[#C8102E]`} size={size} />
+      return <HeartPulse className={`${className} text-accent`} size={size} />
     case "safety_concern":
-      return <AlertTriangle className={`${className} text-amber-600`} size={size} />
+      return <AlertTriangle className={`${className} text-cabin-amber-600`} size={size} />
     case "motion_sickness":
-      return <Activity className={`${className} text-amber-600`} size={size} />
+      return <Activity className={`${className} text-cabin-amber-600`} size={size} />
     case "bag_help":
       return <Luggage className={className} size={size} />
     case "headphone_request":
